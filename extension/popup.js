@@ -190,6 +190,7 @@ function showJob() {
   ui.progress.value = job.done;
   let text = "Liste okunuyor…";
   if (job.total) text = job.done + "/" + job.total + " parça · %" + Math.floor(100 * job.done / job.total);
+  if (job.recovering) text = "TS için yeniden indiriliyor · " + text;
   if (job.downloadId != null) text += " · Kaydediliyor…";
   ui.progressText.textContent = job.running ? text : job.status;
 }

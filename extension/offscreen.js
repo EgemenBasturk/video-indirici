@@ -102,26 +102,66 @@ function stripFakeHeader(buffer) {
 async function request(url, signal, playlist = false) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     signal.throwIfAborted();
+    const controller = new AbortController();
+    let timer;
+    function reset() {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(Error("30 saniyedir veri gelmiyor.")), 30000);
+    }
+    reset();
     try {
-      const response = await fetch(url, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)])
-      });
+      const response = await fetch(url, { signal: AbortSignal.any([signal, controller.signal]) });
       if (!response.ok) throw Error("HTTP " + response.status);
-      const data = playlist ? await response.text() : await response.arrayBuffer();
-      if (!(playlist ? data.length : data.byteLength)) throw Error("Boş yanıt");
+      if (!response.body) throw Error("Boş yanıt");
+      // Başlıklardan sonra toplam süreyi değil baytlar arasındaki beklemeyi ölç.
+      reset();
+      const reader = response.body.getReader();
+      const chunks = [];
+      let length = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value.byteLength) continue;
+        reset();
+        chunks.push(value);
+        length += value.byteLength;
+      }
+      clearTimeout(timer);
+      if (!length) throw Error("Boş yanıt");
+      const bytes = new Uint8Array(length);
+      let at = 0;
+      for (const part of chunks) {
+        bytes.set(part, at);
+        at += part.length;
+      }
+      const data = playlist ? new TextDecoder().decode(bytes) : bytes.buffer;
       return { data, base: response.url || url };
     } catch (error) {
+      controller.abort();
       signal.throwIfAborted();
       if (attempt === 3) throw Error("3 deneme başarısız. " + error.message);
-      await new Promise(resolve => setTimeout(resolve, 300 * attempt));
+    } finally {
+      clearTimeout(timer);
     }
+    await new Promise(resolve => setTimeout(resolve, 300 * attempt));
   }
 }
 
-async function assemble(url, signal, send) {
+async function assemble(url, signal, send, candidates = [], reportTrack = () => {}) {
   let segments;
   // Her yeni sunucu için başlık kuralı hazır olmadan fetch başlatma.
   const prepare = urls => send("hosts", { hosts: [...new Set(urls.map(u => new URL(u).hostname))] });
+  // Ana listenin analizi yetişmediyse doğrudan seçilen kalite URL'si
+  // ses grubunu söylemez. Sekmedeki olası ana listeleri önceden denetle.
+  for (const candidate of candidates) {
+    await prepare([candidate]);
+    const { data, base } = await request(candidate, signal, true);
+    if (!data.includes("#EXT-X-STREAM-INF:")) continue;
+    const options = parsePlaylist(data, base).variants;
+    const selected = options.find(v => v.url === url);
+    if (selected?.hasSeparateAudio) throw Error("Ayrı ses kanallı yayın henüz desteklenmiyor");
+    if (selected) break;
+  }
   const visited = new Set();
   for (;;) {
     if (visited.has(url) || visited.size >= 8) throw Error("Geçersiz liste zinciri.");
@@ -148,7 +188,11 @@ async function assemble(url, signal, send) {
     if (segment.key) {
       const address = segment.key.url;
       // Aynı anahtarı bekleyen altı iş tek bir isteği paylaşır.
-      if (!keys.has(address)) keys.set(address, request(address, signal).then(r => importKey(r.data)));
+      if (!keys.has(address)) {
+        const pending = request(address, signal).then(r => importKey(r.data));
+        keys.set(address, pending);
+        pending.catch(() => keys.delete(address));
+      }
       key = await keys.get(address);
     }
     const { data } = await request(segment.url, signal);
@@ -170,7 +214,11 @@ async function assemble(url, signal, send) {
     }
   }
   for (let i = 0; i < 6; i++) schedule(i);
-  const output = createOutput(load);
+  const output = createOutput(load, async done => {
+    await send("progress", { done, total, recovering: true });
+    // Kurtarma havuzunu açmadan önce önden başlayan isteklerin bitmesini bekle.
+    if (done === 0) await Promise.all(parts.slice(-6));
+  });
   try {
     for (let i = 0; i < total; i++) {
       const { bytes, error } = await parts[i];
@@ -178,138 +226,94 @@ async function assemble(url, signal, send) {
       if (error) throw error;
       signal.throwIfAborted();
       schedule(i + 6);
-      await output.append(bytes, i);
+      await output.append(bytes);
       await send("progress", { done: i + 1, total });
     }
     signal.throwIfAborted();
-    return output.blob();
+    const blob = await output.blob();
+    reportTrack(output.singleTrack());
+    return blob;
   } finally {
     await output.dispose();
   }
 }
 
-// Bazı kaynaklar her TS başında zaman damgasını sıfırlar. mux.js 6.3'ün
-// ürettiği her izde tfdt (başlangıç) = önceki başlangıç + trun süreleri.
-// Ses ve görüntü farklı saatler kullanır. İlk göreli farkı ve karelerin
-// sunum sırasını korumak için her izi kendi biriminde ilerletiyoruz.
-function joinTimeline(data, ends, findBox) {
-  const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (const traf of findBox(data, ["moof", "traf"])) {
-    const track = view(findBox(traf, ["tfhd"])[0]).getUint32(4);
-    const time = view(findBox(traf, ["tfdt"])[0]);
-    if (time.getUint8(0) !== 1) throw Error("Beklenmeyen MP4 zaman biçimi.");
-    const start = ends.get(track) ?? time.getBigUint64(4);
-    time.setBigUint64(4, start);
-    let duration = 0;
-    for (const bytes of findBox(traf, ["trun"])) {
-      const run = view(bytes);
-      const flags = run.getUint32(0) & 0xffffff;
-      // mux.js ses için süre/boyut, video için ayrıca bayrak ve PTS farkı yazar.
-      if (flags !== 0x301 && flags !== 0xf01) throw Error("Beklenmeyen MP4 örnek biçimi.");
-      const stride = flags === 0x301 ? 8 : 16;
-      for (let n = 0; n < run.getUint32(4); n++) duration += run.getUint32(12 + n * stride);
-    }
-    if (!duration) throw Error("Boş MP4 izi.");
-    ends.set(track, start + BigInt(duration));
-  }
-}
-
-// Ağ ve Chrome API'lerinden bağımsız dönüştürücü. Aynı örnek bütün
-// parçaları sırayla işler, iz tanımlarını yalnızca ilkinde yazar.
+// Yalnızca küçük fragman başlıkları ve Blob dilimleri saklanır.
+// Zaman çizelgesini defragMp4 her izin gerçek örnek sürelerinden kurar.
 function createMp4Writer(mp4) {
   const mux = new mp4.Transmuxer({ remux: true, keepOriginalTimestamps: false });
-  const chunks = [], ends = new Map();
-  let signature;
+  const fragments = [];
+  let signature, init, singleTrack;
   mux.on("data", part => {
     const tracks = mp4.probe.tracks(part.initSegment);
     const current = JSON.stringify(tracks);
-    if (!tracks.some(t => t.type === "video") || !tracks.some(t => t.type === "audio") ||
-        (signature && signature !== current)) throw Error("Ses veya görüntü izi eksik ya da değişti.");
-    if (!signature) chunks.push(new Blob([part.initSegment]));
-    signature = current;
-    joinTimeline(part.data, ends, mp4.probe.findBox);
-    // Küçük Blob'lar finalde tüm baytların yeniden kopyalanmasını önler.
-    chunks.push(new Blob([part.data]));
+    if (!tracks.length || (signature && signature !== current)) throw Error("Yayın izleri değişti.");
+    if (!signature) {
+      init = part.initSegment;
+      signature = current;
+      singleTrack = tracks.length === 1 ? tracks[0].type : null;
+    }
+    fragments.push(compactFragment(part.data));
   });
   return {
     append(bytes) {
-      const before = chunks.length;
+      const before = fragments.length;
       mux.push(new Uint8Array(bytes));
       mux.flush();
-      if (chunks.length === before) throw Error("MP4 parçası üretilemedi.");
+      if (fragments.length === before) throw Error("MP4 parçası üretilemedi.");
     },
-    blob: () => new Blob(chunks, { type: "video/mp4" }),
-    dispose() { mux.dispose(); chunks.length = 0; }
+    singleTrack: () => singleTrack,
+    blob: () => defragMp4(init, fragments),
+    dispose() { mux.dispose(); fragments.length = 0; }
   };
 }
 
-// İlk üç parçada hata olursa özgün TS verisi hâlâ elimizde. Daha sonra
-// RAM'de ikinci bir film tutmamak için geçici OPFS dosyasına geçiyoruz.
-function createOutput(reload) {
-  let writer, file, stream, fallback = false;
+// Normal yolda tüm yayını diske ikinci kez yazmayız. İlk üç parçadan
+// sonra bir hata olursa bırakılan TS verilerini sıralı olarak geri alırız.
+function createOutput(reload, progress = async () => {}) {
+  let writer, fallback = false, count = 0;
   const ts = [];
-  async function discardBackup() {
-    if (stream) await stream.abort().catch(() => {});
-    stream = file = null;
-  }
-  async function backup(bytes, index) {
-    if (index < 2) return;
-    try {
-      if (index === 2) {
-        const root = await navigator.storage.getDirectory();
-        file = await root.getFileHandle("hls-backup.ts", { create: true });
-        stream = await file.createWritable();
-        for (const first of ts) await stream.write(first);
-      } else if (stream) {
-        await stream.write(bytes);
-      }
-    } catch {
-      // Disk kotası dolsa bile MP4 dönüşümünü kesmeyelim.
-      await discardBackup();
-    } finally {
-      ts.length = 0;
+  async function recover() {
+    writer?.dispose();
+    writer = null;
+    fallback = true;
+    if (count < 3) return;
+    await progress(0);
+    // Her grubu birlikte beklemek hata halinde sahipsiz Promise bırakmaz.
+    for (let i = 0; i < count; i += 6) {
+      const group = Array.from({ length: Math.min(6, count - i) }, (_, j) => reload(i + j));
+      const parts = await Promise.all(group);
+      for (const bytes of parts) ts.push(new Blob([bytes]));
+      await progress(ts.length);
     }
-  }
-  async function recover(index) {
-    if (index < 3) return;
-    if (stream) {
-      try {
-        await stream.close();
-        stream = null;
-        ts.push(await file.getFile());
-        return;
-      } catch {
-        await discardBackup();
-      }
-    }
-    // Geçici disk kullanılamadıysa yalnızca bırakılmış parçaları tekrar al.
-    for (let i = 0; i < index; i++) ts.push(new Blob([await reload(i)]));
   }
   return {
-    async append(bytes, index) {
-      if (fallback) {
-        ts.push(new Blob([bytes]));
-        return;
+    async append(bytes) {
+      if (!fallback) {
+        try {
+          writer ??= createMp4Writer(muxjs.mp4);
+          writer.append(bytes);
+        } catch {
+          await recover();
+        }
       }
-      if (index < 3) ts.push(new Blob([bytes]));
-      try {
-        writer ??= createMp4Writer(muxjs.mp4);
-        writer.append(bytes);
-      } catch (error) {
-        writer?.dispose();
-        writer = null;
-        fallback = true;
-        await recover(index);
-        if (index >= 3) ts.push(new Blob([bytes]));
-        return;
-      }
-      await backup(bytes, index);
+      if (fallback || count < 2) ts.push(new Blob([bytes]));
+      else if (count === 2) ts.length = 0;
+      count++;
     },
-    blob: () => fallback ? new Blob(ts, { type: "video/mp2t" }) : writer.blob(),
-    async dispose() {
-      writer?.dispose();
-      await discardBackup();
-    }
+    singleTrack: () => writer?.singleTrack(),
+    async blob() {
+      if (!fallback) {
+        try {
+          return writer.blob();
+        } catch {
+          // Son tablo hazırlanırken de bozuk bir trun görülebilir.
+          await recover();
+        }
+      }
+      return new Blob(ts, { type: "video/mp2t" });
+    },
+    dispose() { writer?.dispose(); }
   };
 }
 
@@ -329,8 +333,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   };
   // Mesaj kanalını tüm indirme boyunca açık tutmak yerine hemen yanıtla.
   reply(true);
-  assemble(message.url, controller.signal, send)
-    .then(blob => send("save", { blob: URL.createObjectURL(blob), mime: blob.type }))
+  let singleTrack;
+  assemble(message.url, controller.signal, send, message.candidates, type => { singleTrack = type; })
+    .then(blob => send("save", { blob: URL.createObjectURL(blob), mime: blob.type, singleTrack }))
     .catch(error => {
       controller.abort();
       return send("failure", { error: error.message }).catch(() => {});

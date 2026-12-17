@@ -66,3 +66,33 @@ test("Üç başarısız deneme ve iptalden sonra yeni istek yok", async () => {
   await assert.rejects(request(base, AbortSignal.abort()), {name:"AbortError"});
   assert.equal(count, 3);
 });
+
+test("Yavaş akışta her dolu parça 30 saniyelik sayacı yeniler", async () => {
+  // Gerçek zaman beklemeden başlık ve her veri parçası için 20 saniye geçsin.
+  let clock = 0, deadline, resets = 0, fired;
+  const timer = (fn, ms) => {
+    assert.equal(ms,30000);
+    fired = fn;
+    deadline = clock + ms;
+    return ++resets;
+  };
+  function tick() {
+    clock += 20000;
+    if (clock >= deadline) fired();
+  }
+  const fetch = async (_, {signal}) => {
+    tick();
+    let index = 0;
+    return {ok:true, body:{getReader:() => ({async read() {
+      tick();
+      signal.throwIfAborted();
+      return index++ < 3 ? {value:Uint8Array.of(index)} : {done:true};
+    }})}};
+  };
+  const request = new Function("chrome","fetch","setTimeout","clearTimeout",source+"\nreturn request")(
+    {runtime:{onMessage:{addListener(){}}}},fetch,timer,() => {});
+  const {data} = await request(base,new AbortController().signal);
+  assert.equal(clock,100000);
+  assert.equal(resets,5);
+  assert.deepEqual([...new Uint8Array(data)],[1,2,3]);
+});

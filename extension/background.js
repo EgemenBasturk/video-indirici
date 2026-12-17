@@ -176,11 +176,6 @@ async function finish(job, status) {
     await removeHeaders();
   } finally {
     await chrome.offscreen.closeDocument().catch(() => {});
-    // TS yedeği, Chrome dosyayı okumayı bitirene kadar diskte kalmalı.
-    if (globalThis.navigator?.storage?.getDirectory) {
-      await navigator.storage.getDirectory().then(root => root.removeEntry("hls-backup.ts"))
-        .catch(error => { if (error.name !== "NotFoundError") console.warn(error); });
-    }
     await putJob({ ...job, hosts: [], running: false, status });
     paused = false;
     pump();
@@ -212,7 +207,15 @@ async function startJob(message) {
     // önlemez. Çalışan analizlerin kurallarını kaldırmasını bekle.
     await Promise.allSettled([...running.values()].map(task => task.promise));
     await ensureDocument();
-    const started = await chrome.runtime.sendMessage({ target: "offscreen", action: "start", id: job.id, url: job.url });
+    // URL tek başına bir medya listesi olabilir. Analiz başarısızsa
+    // aynı sekmedeki olası ana listeleri indirme öncesinde doğrula.
+    const known = list.some(v => v.meta?.variants?.some(option => option.url === job.url));
+    const candidates = known || item.meta?.isMaster ? [] : list.filter(v =>
+      v.type === "hls" && v.url !== job.url && v.meta?.status !== "done" &&
+      !v.meta?.variants?.length && !v.meta?.parent).map(v => v.url);
+    const started = await chrome.runtime.sendMessage({
+      target: "offscreen", action: "start", id: job.id, url: job.url, candidates
+    });
     if (!started) throw Error("İndirme belgesi yanıt vermedi.");
   } catch (error) {
     await finish(job, error.message);
@@ -230,7 +233,7 @@ async function handleHls(message) {
   if (!job?.running || job.id !== message.id) return;
   switch (message.action) {
     case "hosts": return prepareHosts(job, message.hosts);
-    case "progress": return putJob({ ...job, done: message.done, total: message.total });
+    case "progress": return putJob({ ...job, done: message.done, total: message.total, recovering: Boolean(message.recovering) });
     case "failure": return finish(job, message.error);
     case "cancel":
       if (job.downloadId != null) await chrome.downloads.cancel(job.downloadId);
@@ -243,7 +246,7 @@ async function handleHls(message) {
       const fallback = message.mime === "video/mp2t";
       const filename = job.filename.replace(/\.(ts|mp4)$/i, "") + (fallback ? ".ts" : ".mp4");
       const downloadId = await chrome.downloads.download({ url: message.blob, filename });
-      return putJob({ ...job, downloadId, filename, fallback });
+      return putJob({ ...job, downloadId, filename, fallback, singleTrack: message.singleTrack ?? null, recovering: false });
     }
   }
 }
@@ -273,7 +276,10 @@ chrome.downloads.onChanged.addListener(delta => {
   serializeHls(async () => {
     const job = await getJob();
     if (job?.running && job.downloadId === delta.id) {
-      const success = job.fallback ? "mp4'e çevrilemedi, .ts kaydedildi" : "İndirildi.";
+      let success = "İndirildi.";
+      if (job.singleTrack === "audio") success = "MP4 kaydedildi. Yayında yalnızca ses var.";
+      if (job.singleTrack === "video") success = "MP4 kaydedildi. Yayında ses izi yok.";
+      if (job.fallback) success = "mp4'e çevrilemedi, .ts kaydedildi";
       await finish(job, state === "complete" ? success : "Dosya kaydı kesildi.");
     }
   });
@@ -410,6 +416,11 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 // Worker uyandığında kalıcı olmayan kuyruğu oturum kayıtlarından kur.
 serializeHls(async () => {
   const job = await getJob();
+  // Önceki sürüm çöktüyse OPFS'te kalmış olabilecek tek yedeği kaldır.
+  if (!job?.running && globalThis.navigator?.storage?.getDirectory) {
+    await navigator.storage.getDirectory().then(root => root.removeEntry("hls-backup.ts"))
+      .catch(error => { if (error.name !== "NotFoundError") console.warn(error); });
+  }
   await dnr.updateSessionRules({ removeRuleIds: slots });
   if (job?.running) {
     const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
