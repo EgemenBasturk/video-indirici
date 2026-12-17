@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Video İndirici</title>
+  <link rel="stylesheet" href="popup.css">
+  <!-- defer sayesinde liste hazır olduğunda kod çalışır. -->
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <header><img src="icons/48.png" width="30" height="30" alt=""><h1>Video İndirici</h1><span id="count">0</span></header>
+  <main>
+    <p id="empty">Henüz video bulunamadı. Videoyu oynatmayı veya sayfayı yenilemeyi deneyin.</p>
+    <ul></ul>
+    <div role="status"></div>
+  </main>
+  <!-- Tek bir şablondan her bağlantıya ayrı düğmeler üretiriz. -->
+  <template>
+    <li>
+      <strong></strong><span class="size"></span>
+      <div class="url"></div>
+      <button class="download">İndir</button>
+      <button class="copy">URL kopyala</button>
+    </li>
+  </template>
+</body>
+</html>

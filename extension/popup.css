@@ -1,0 +1,16 @@
+/* Sabit genişlik, uzun imzalı adreslerin popup'ı büyütmesini önler. */
+body { width: 360px; margin: 0; background: #f4f6fa; color: #172642; font: 14px/1.5 system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 10px; padding: 16px; background: white; border-bottom: 1px solid #dfe5ee; }
+h1 { font-size: 17px; margin: 0 auto 0 0; }
+#count, strong { background: #def5ee; color: #076151; padding: 3px 9px; border-radius: 6px; font-size: 12px; font-weight: 700; }
+main { padding: 12px; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { background: white; border: 1px solid #dfe5ee; border-radius: 12px; padding: 14px; }
+li + li { margin-top: 10px; }
+.size { float: right; color: #52647c; font-size: 12px; }
+.url { margin: 10px 0 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button { font: inherit; font-weight: 600; border: 0; border-radius: 7px; padding: 7px 14px; background: #edf1fa; color: #234488; cursor: pointer; }
+.download { background: #214ac4; color: white; margin-right: 5px; }
+button:enabled:hover { filter: brightness(.93); }
+button:disabled { cursor: default; color: #52647c; background: #eef0f4; }
+[role=status]:not(:empty) { margin-top: 10px; }

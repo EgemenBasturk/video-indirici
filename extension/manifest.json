@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Video İndirici",
+  "version": "0.1",
+  "description": "Sekmedeki video bağlantılarını bulur ve MP4 ile WebM dosyalarını indirir.",
+  "permissions": ["webRequest", "storage", "downloads", "tabs", "clipboardWrite"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Video İndirici" },
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "content_scripts": [{
+    "matches": ["http://*/*", "https://*/*"],
+    "all_frames": true,
+    "js": ["content.js"]
+  }]
+}
