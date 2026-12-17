@@ -176,6 +176,11 @@ async function finish(job, status) {
     await removeHeaders();
   } finally {
     await chrome.offscreen.closeDocument().catch(() => {});
+    // TS yedeği, Chrome dosyayı okumayı bitirene kadar diskte kalmalı.
+    if (globalThis.navigator?.storage?.getDirectory) {
+      await navigator.storage.getDirectory().then(root => root.removeEntry("hls-backup.ts"))
+        .catch(error => { if (error.name !== "NotFoundError") console.warn(error); });
+    }
     await putJob({ ...job, hosts: [], running: false, status });
     paused = false;
     pump();
@@ -187,12 +192,18 @@ async function startJob(message) {
   const list = (await session.get(key))[key] || [];
   // Oynatıcı yalnızca bir kaliteyi istemiş olabilir. Diğer kalitelerin
   // URL'leri ana kayıtta doğrulanır, indirme seçilen adresten yapılır.
+  // Popup doğrudan kalite URL'sini yolladığında medya listesi ses
+  // grubunu içermediği için ana kaydın bilgisini burada denetliyoruz.
+  if (list.some(v => v.meta?.variants?.some(option =>
+    option.url === message.url && option.hasSeparateAudio))) {
+    throw Error("Ayrı ses kanallı yayın henüz desteklenmiyor");
+  }
   const item = list.find(v => v.url === message.url && v.type === "hls") ||
     list.find(v => v.type === "hls" && v.meta?.variants.some(variant => variant.url === message.url));
   if (!item || !/^https?:\/\//i.test(item.pageUrl)) throw Error("Sayfayı yenileyip tekrar deneyin.");
   const job = {
     id: crypto.randomUUID(), tabId: message.tabId, url: message.url, pageUrl: item.pageUrl, title: item.title,
-    filename: message.filename || (item.title.replace(/[\\/:*?"<>|]/g, "_") + ".ts"), hosts: [], running: true, done: 0, total: 0
+    filename: message.filename || (item.title.replace(/[\\/:*?"<>|]/g, "_") + ".mp4"), hosts: [], running: true, done: 0, total: 0
   };
   paused = true;
   try {
@@ -228,8 +239,11 @@ async function handleHls(message) {
     case "save": {
       // Artık yalnızca yerel Blob okunacak, CDN başlıkları gerekmiyor.
       await removeHeaders();
-      const downloadId = await chrome.downloads.download({ url: message.blob, filename: job.filename });
-      return putJob({ ...job, downloadId });
+      // Dosyanın gerçek türünü dönüşüm tamamlanınca öğreniyoruz.
+      const fallback = message.mime === "video/mp2t";
+      const filename = job.filename.replace(/\.(ts|mp4)$/i, "") + (fallback ? ".ts" : ".mp4");
+      const downloadId = await chrome.downloads.download({ url: message.blob, filename });
+      return putJob({ ...job, downloadId, filename, fallback });
     }
   }
 }
@@ -259,7 +273,8 @@ chrome.downloads.onChanged.addListener(delta => {
   serializeHls(async () => {
     const job = await getJob();
     if (job?.running && job.downloadId === delta.id) {
-      await finish(job, state === "complete" ? "İndirildi." : "Dosya kaydı kesildi.");
+      const success = job.fallback ? "mp4'e çevrilemedi, .ts kaydedildi" : "İndirildi.";
+      await finish(job, state === "complete" ? success : "Dosya kaydı kesildi.");
     }
   });
 });
@@ -282,7 +297,7 @@ function ensureDocument() {
 function emptyMeta() {
   return {
     status: "pending", error: null, duration: null, thumb: null,
-    width: null, height: null, isMaster: false, variants: [], parent: null
+    width: null, height: null, isMaster: false, hasSeparateAudio: false, variants: [], parent: null
   };
 }
 

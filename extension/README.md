@@ -1,4 +1,4 @@
-# Video İndirici v0.3
+# Video İndirici v0.4
 
 ## Chrome'a yükleme
 
@@ -17,15 +17,17 @@ Video bulunduğunda eklenti indirme düğmesine basılmadan da ağ isteği yapar
 
 Aynı sayfadan en fazla iki analiz çalışır. HLS indirme başlarken çalışan analizler tamamlanır, kalanlar indirme bitince devam eder. Analiz başına süre sınırı 15 saniyedir. Sunucu görüntünün okunmasına izin vermezse küçük resim boş kalabilir. Süre EXTINF toplamıdır. Tahmini boyut, saniye cinsinden süre ile bit/s cinsinden BANDWIDTH çarpımının sekize bölünmesiyle hesaplanır.
 
-Önizlemede MPEG-TS görüntü izini tarayıcının oynatabileceği fMP4'e çevirmek için [mux.js 6.3.0](https://www.npmjs.com/package/mux.js/v/6.3.0) kullanılır. npm paketindeki `dist/mux.min.js` dosyası yerel olarak `vendor/mux.min.js` yolundan yüklenir. [Apache 2.0 lisansı](vendor/LICENSE-muxjs) aynı klasördedir. Derleme gerekmez.
+Önizleme ve HLS indirmelerinde MPEG-TS parçalarını fMP4 olarak paketlemek için [mux.js 6.3.0](https://www.npmjs.com/package/mux.js/v/6.3.0) kullanılır. npm paketindeki `dist/mux.min.js` dosyası yerel olarak `vendor/mux.min.js` yolundan yüklenir. [Apache 2.0 lisansı](vendor/LICENSE-muxjs) aynı klasördedir. Derleme gerekmez.
 
 ## HLS indirme
 
-Chrome 116 veya üstünde HLS satırındaki **İndir** düğmesine bas. Ana listede kalite seçebilirsin. Varsayılan seçim en yüksek BANDWIDTH değerine sahip varyanttır. Çıktı **başlık.ts** olarak kaydedilir. VLC ile açılır. Dosya MP4'e dönüştürülmez.
+Chrome 116 veya üstünde HLS satırındaki **İndir** düğmesine bas. Ana listede kalite seçebilirsin. Varsayılan seçim en yüksek BANDWIDTH değerine sahip varyanttır. Çıktı **başlık.mp4** olarak kaydedilir. Eklenti aynı TS parçalarındaki H.264 görüntüyü ve AAC sesi yeniden kodlamadan MP4'e paketler. En fazla altı parça paralel indirilir ve liste sırasıyla işlenir. Ayrı bir ses listesi gerektiren kalite seçilirse indirme durur.
+
+MP4 dönüşümü başarısız olursa eklenti **başlık.ts** dosyasını kaydeder ve sonucu indirme panelinde bildirir. TS dosyasını VLC ile açabilirsin. İlk üç parçadan sonra TS yedeği eklentiye özel geçici disk alanına (OPFS) aktarılır. İş bitince yedek silinir. Geçici alan kullanılamazsa ve dönüşüm sonradan başarısız olursa önceki parçalar yeniden istenir. Bu durumda bağlantıların hâlâ geçerli olması gerekir.
 
 Popup kapalıyken de indirme sürer. Tekrar açarak parça sayısını ve yüzdeyi görebilir, **İptal** ile durdurabilirsin. Aynı anda tek HLS işi çalışır. Eklenti, liste, parça ve anahtar sunucularına yaptığı isteklerde sayfa adresini (sorgu dahil) Referer, sayfa kökenini Origin olarak gönderir. Geçici kural iş sonunda kaldırılır.
 
-MPEG-TS ve standart AES-128 desteklenir. fMP4, bayt aralıkları, SAMPLE-AES ve DRM desteklenmez. Ayrı ses izleri birleştirilmez. Canlı yayında yalnızca o an listedeki parçalar alınır. Parçalar bellekte birleştirildiğinden büyük videolar RAM sınırına takılabilir.
+MPEG-TS ve standart AES-128 desteklenir. Girdi olarak fMP4, bayt aralıkları, SAMPLE-AES ve DRM desteklenmez. Ayrı ses izleri birleştirilmez. Canlı yayında yalnızca o an listedeki parçalar alınır. Büyük videolarda MP4 çıktısı ve geçici TS yedeği için yeterli boş alan gerekir.
 
 ## Service worker logları
 
@@ -35,3 +37,8 @@ MPEG-TS ve standart AES-128 desteklenir. fMP4, bayt aralıkları, SAMPLE-AES ve 
 4. Kodu değiştirince eklenti kartındaki yenile düğmesine bas ve video sayfasını da yenile.
 
 Filtreyi geliştirmek için `background.js` içindeki `isVideoUrl` ile başla. Örneğin worker konsolunda `isVideoUrl("https://example.org/a.ts", "video/mp2t")` sonucu `false`, `isVideoUrl("https://example.org/play", "video/webm")` sonucu `true` olmalı.
+
+
+## Yerel testler
+
+Proje kökünde `node --test tests/` çalıştır. `ffmpeg` ve `ffprobe` varsa test üç sesli TS parçası üretir, MP4 süresini, iki izi ve zaman damgalarının sürekliliğini doğrular. Bu araçlar eklentinin çalışması için gerekmez.

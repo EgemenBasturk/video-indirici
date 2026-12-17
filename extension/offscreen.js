@@ -20,12 +20,16 @@ function parsePlaylist(text, base) {
   const lines = text.trim().split(/\r?\n/).map(line => line.trim());
   if (lines.shift() !== "#EXTM3U") throw Error("Geçerli bir M3U8 listesi bulunamadı.");
   const variants = [], segments = [];
+  const audioGroups = new Set();
   let variant, key = null, sequence = 0n;
   for (const line of lines) {
     if (!line) continue;
-    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+    if (line.startsWith("#EXT-X-MEDIA:")) {
       const fields = attributes(line);
-      variant = { bandwidth: Number(fields.BANDWIDTH) || 0, resolution: fields.RESOLUTION ?? null, codecs: fields.CODECS ?? null };
+      if (fields.TYPE === "AUDIO" && fields.URI && fields["GROUP-ID"]) audioGroups.add(fields["GROUP-ID"]);
+    } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      const fields = attributes(line);
+      variant = { audioGroup: fields.AUDIO, bandwidth: Number(fields.BANDWIDTH) || 0, resolution: fields.RESOLUTION ?? null, codecs: fields.CODECS ?? null };
     } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
       sequence = BigInt(line.split(":")[1]);
     } else if (/^#EXT-X-(SESSION-)?KEY:/.test(line)) {
@@ -56,6 +60,8 @@ function parsePlaylist(text, base) {
       }
     }
   }
+  // Ses grubu tanımı varyant satırından sonra da gelebilir.
+  for (const v of variants) v.hasSeparateAudio = audioGroups.has(v.audioGroup);
   return { variants, segments };
 }
 
@@ -127,43 +133,184 @@ async function assemble(url, signal, send) {
       segments = parsed.segments;
       break;
     }
-    url = parsed.variants.sort((a, b) => b.bandwidth - a.bandwidth)[0].url;
+    const chosen = parsed.variants.sort((a, b) => b.bandwidth - a.bandwidth)[0];
+    if (chosen.hasSeparateAudio) throw Error("Ayrı ses kanallı yayın henüz desteklenmiyor");
+    url = chosen.url;
   }
   if (!segments.length) throw Error("Listede parça bulunamadı.");
   await prepare(segments.flatMap(s => s.key ? [s.url, s.key.url] : [s.url]));
   const total = segments.length;
   await send("progress", { done: 0, total });
-  const parts = new Array(total);
   const keys = new Map();
-  let next = 0, done = 0;
-  async function worker() {
-    while (next < total) {
-      signal.throwIfAborted();
-      // İlk await öncesinde sıra alarak aynı parçanın iki kez alınmasını önle.
-      const index = next++;
-      const segment = segments[index];
-      let key;
-      if (segment.key) {
-        const address = segment.key.url;
-        // Aynı anahtarı bekleyen altı iş tek bir isteği paylaşır.
-        if (!keys.has(address)) keys.set(address, request(address, signal).then(r => importKey(r.data)));
-        key = await keys.get(address);
-      }
-      const { data } = await request(segment.url, signal);
-      parts[index] = stripFakeHeader(key ? await decrypt(data, key, segment) : data);
-      // Bazı CDN adreslerinde uzantı yok. MP4 kutu imzasını çözme
-      // sonrasında kontrol et ki hatalı bir .ts dosyası kaydedilmesin.
-      const prefix = new Uint8Array(parts[index], 0, Math.min(8, parts[index].byteLength));
-      if (["ftyp", "styp", "moof", "sidx"].includes(String.fromCharCode(...prefix.slice(4)))) {
-        throw Error("fMP4 desteklenmiyor.");
-      }
-      await send("progress", { done: ++done, total });
+  async function load(index) {
+    const segment = segments[index];
+    let key;
+    if (segment.key) {
+      const address = segment.key.url;
+      // Aynı anahtarı bekleyen altı iş tek bir isteği paylaşır.
+      if (!keys.has(address)) keys.set(address, request(address, signal).then(r => importKey(r.data)));
+      key = await keys.get(address);
+    }
+    const { data } = await request(segment.url, signal);
+    const bytes = stripFakeHeader(key ? await decrypt(data, key, segment) : data);
+    const prefix = new Uint8Array(bytes, 0, Math.min(8, bytes.byteLength));
+    if (["ftyp", "styp", "moof", "sidx"].includes(String.fromCharCode(...prefix.slice(4)))) {
+      throw Error("fMP4 desteklenmiyor.");
+    }
+    return bytes;
+  }
+
+  // Yalnızca altı parça önden başlar. İlk istek yavaşsa diğer yüzlerce
+  // parçanın bellekte birikmesini engellerken ağ paralelliğini koruyoruz.
+  const parts = [];
+  function schedule(index) {
+    if (index < total) {
+      // Sırası gelmeden reddedilen Promise yakalanmamış hata üretmesin.
+      parts[index] = load(index).then(bytes => ({ bytes }), error => ({ error }));
     }
   }
-  await Promise.all(Array.from({ length: Math.min(6, total) }, worker));
-  signal.throwIfAborted();
-  // Tamamlanma sırası değişse de Blob daima liste sırasındadır.
-  return new Blob(parts, { type: "video/mp2t" });
+  for (let i = 0; i < 6; i++) schedule(i);
+  const output = createOutput(load);
+  try {
+    for (let i = 0; i < total; i++) {
+      const { bytes, error } = await parts[i];
+      parts[i] = null;
+      if (error) throw error;
+      signal.throwIfAborted();
+      schedule(i + 6);
+      await output.append(bytes, i);
+      await send("progress", { done: i + 1, total });
+    }
+    signal.throwIfAborted();
+    return output.blob();
+  } finally {
+    await output.dispose();
+  }
+}
+
+// Bazı kaynaklar her TS başında zaman damgasını sıfırlar. mux.js 6.3'ün
+// ürettiği her izde tfdt (başlangıç) = önceki başlangıç + trun süreleri.
+// Ses ve görüntü farklı saatler kullanır. İlk göreli farkı ve karelerin
+// sunum sırasını korumak için her izi kendi biriminde ilerletiyoruz.
+function joinTimeline(data, ends, findBox) {
+  const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (const traf of findBox(data, ["moof", "traf"])) {
+    const track = view(findBox(traf, ["tfhd"])[0]).getUint32(4);
+    const time = view(findBox(traf, ["tfdt"])[0]);
+    if (time.getUint8(0) !== 1) throw Error("Beklenmeyen MP4 zaman biçimi.");
+    const start = ends.get(track) ?? time.getBigUint64(4);
+    time.setBigUint64(4, start);
+    let duration = 0;
+    for (const bytes of findBox(traf, ["trun"])) {
+      const run = view(bytes);
+      const flags = run.getUint32(0) & 0xffffff;
+      // mux.js ses için süre/boyut, video için ayrıca bayrak ve PTS farkı yazar.
+      if (flags !== 0x301 && flags !== 0xf01) throw Error("Beklenmeyen MP4 örnek biçimi.");
+      const stride = flags === 0x301 ? 8 : 16;
+      for (let n = 0; n < run.getUint32(4); n++) duration += run.getUint32(12 + n * stride);
+    }
+    if (!duration) throw Error("Boş MP4 izi.");
+    ends.set(track, start + BigInt(duration));
+  }
+}
+
+// Ağ ve Chrome API'lerinden bağımsız dönüştürücü. Aynı örnek bütün
+// parçaları sırayla işler, iz tanımlarını yalnızca ilkinde yazar.
+function createMp4Writer(mp4) {
+  const mux = new mp4.Transmuxer({ remux: true, keepOriginalTimestamps: false });
+  const chunks = [], ends = new Map();
+  let signature;
+  mux.on("data", part => {
+    const tracks = mp4.probe.tracks(part.initSegment);
+    const current = JSON.stringify(tracks);
+    if (!tracks.some(t => t.type === "video") || !tracks.some(t => t.type === "audio") ||
+        (signature && signature !== current)) throw Error("Ses veya görüntü izi eksik ya da değişti.");
+    if (!signature) chunks.push(new Blob([part.initSegment]));
+    signature = current;
+    joinTimeline(part.data, ends, mp4.probe.findBox);
+    // Küçük Blob'lar finalde tüm baytların yeniden kopyalanmasını önler.
+    chunks.push(new Blob([part.data]));
+  });
+  return {
+    append(bytes) {
+      const before = chunks.length;
+      mux.push(new Uint8Array(bytes));
+      mux.flush();
+      if (chunks.length === before) throw Error("MP4 parçası üretilemedi.");
+    },
+    blob: () => new Blob(chunks, { type: "video/mp4" }),
+    dispose() { mux.dispose(); chunks.length = 0; }
+  };
+}
+
+// İlk üç parçada hata olursa özgün TS verisi hâlâ elimizde. Daha sonra
+// RAM'de ikinci bir film tutmamak için geçici OPFS dosyasına geçiyoruz.
+function createOutput(reload) {
+  let writer, file, stream, fallback = false;
+  const ts = [];
+  async function discardBackup() {
+    if (stream) await stream.abort().catch(() => {});
+    stream = file = null;
+  }
+  async function backup(bytes, index) {
+    if (index < 2) return;
+    try {
+      if (index === 2) {
+        const root = await navigator.storage.getDirectory();
+        file = await root.getFileHandle("hls-backup.ts", { create: true });
+        stream = await file.createWritable();
+        for (const first of ts) await stream.write(first);
+      } else if (stream) {
+        await stream.write(bytes);
+      }
+    } catch {
+      // Disk kotası dolsa bile MP4 dönüşümünü kesmeyelim.
+      await discardBackup();
+    } finally {
+      ts.length = 0;
+    }
+  }
+  async function recover(index) {
+    if (index < 3) return;
+    if (stream) {
+      try {
+        await stream.close();
+        stream = null;
+        ts.push(await file.getFile());
+        return;
+      } catch {
+        await discardBackup();
+      }
+    }
+    // Geçici disk kullanılamadıysa yalnızca bırakılmış parçaları tekrar al.
+    for (let i = 0; i < index; i++) ts.push(new Blob([await reload(i)]));
+  }
+  return {
+    async append(bytes, index) {
+      if (fallback) {
+        ts.push(new Blob([bytes]));
+        return;
+      }
+      if (index < 3) ts.push(new Blob([bytes]));
+      try {
+        writer ??= createMp4Writer(muxjs.mp4);
+        writer.append(bytes);
+      } catch (error) {
+        writer?.dispose();
+        writer = null;
+        fallback = true;
+        await recover(index);
+        if (index >= 3) ts.push(new Blob([bytes]));
+        return;
+      }
+      await backup(bytes, index);
+    },
+    blob: () => fallback ? new Blob(ts, { type: "video/mp2t" }) : writer.blob(),
+    async dispose() {
+      writer?.dispose();
+      await discardBackup();
+    }
+  };
 }
 
 let active;
@@ -183,7 +330,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   // Mesaj kanalını tüm indirme boyunca açık tutmak yerine hemen yanıtla.
   reply(true);
   assemble(message.url, controller.signal, send)
-    .then(blob => send("save", { blob: URL.createObjectURL(blob) }))
+    .then(blob => send("save", { blob: URL.createObjectURL(blob), mime: blob.type }))
     .catch(error => {
       controller.abort();
       return send("failure", { error: error.message }).catch(() => {});

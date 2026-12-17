@@ -70,24 +70,34 @@ test("Sonradan gelen master gruplar ve listede olmayan varyant indirilebilir", a
     meta:{isMaster:true, variants:[{url}]}};
   const store = {"videos:1":[item]};
   const sent = [];
+  let changed, saved;
   const chrome = {
     runtime:{onMessage:event, getContexts:async () => [{}], sendMessage:async msg => sent.push(msg)},
     tabs:{onUpdated:event,onRemoved:event},
-    action:{}, downloads:{onChanged:event},
+    offscreen:{closeDocument:async () => {}},
+    action:{}, downloads:{onChanged:{addListener(fn){changed=fn;}},download:async args => {saved=args;return 7;}},
     storage:{session:{get:async () => store, set:async fields => Object.assign(store, fields)}},
     webRequest:{onBeforeRequest:event,onHeadersReceived:event},
     declarativeNetRequest:{updateSessionRules:async () => {}}
   };
   const api = new Function("chrome", code("background") +
-    "\nreturn { groupVariants, startJob, hlsQueue }")(chrome);
+    "\nreturn { groupVariants, startJob, handleHls, hlsQueue, drained:() => hlsQueue }")(chrome);
   await api.hlsQueue;
   const child = {url,meta:{isMaster:false}};
   api.groupVariants([child,item]);
   assert.equal(child.meta.parent, root);
+  item.meta.variants[0].hasSeparateAudio = true;
+  await assert.rejects(api.startJob({url,tabId:1}), /Ayrı ses kanallı yayın/);
+  item.meta.variants[0].hasSeparateAudio = false;
   await api.startJob({url,tabId:1});
   assert.equal(sent[0].url,url);
   assert.equal(store.hls.pageUrl,item.pageUrl);
-  assert.equal(store.hls.filename,"Dizi.ts");
+  assert.equal(store.hls.filename,"Dizi.mp4");
+  await api.handleHls({id:store.hls.id,action:"save",mime:"video/mp2t",blob:"blob:test"});
+  assert.equal(saved.filename,"Dizi.ts");
+  changed({id:7,state:{current:"complete"}});
+  await api.drained();
+  assert.equal(store.hls.status,"mp4'e çevrilemedi, .ts kaydedildi");
 });
 
 test("Kuyruk iki analizle sınırlı, aynı URL tek istek, kurallar ayrı ve geçici", async () => {

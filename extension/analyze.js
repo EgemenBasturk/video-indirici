@@ -9,7 +9,8 @@ function mediaDuration(text) {
 }
 
 function variantList(variants, duration) {
-  return variants.map(({ url, bandwidth, resolution, codecs }) => ({
+  return variants.map(({ url, bandwidth, resolution, codecs, hasSeparateAudio }) => ({
+    ...(hasSeparateAudio ? { hasSeparateAudio: true } : {}),
     url, bandwidth, resolution,
     height: Number(resolution?.split(/x/i)[1]) || null, codecs,
     estSize: duration && bandwidth ? Math.round(bandwidth * duration / 8) : null
@@ -32,6 +33,7 @@ async function previewSegment(message, meta, signal) {
   let parsed = parsePlaylist(list.data, list.base);
   if (parsed.variants.length) {
     meta.isMaster = true;
+    meta.hasSeparateAudio = parsed.variants.some(v => v.hasSeparateAudio);
     meta.variants = variantList(parsed.variants, null);
     // Küçük varyantın süresi diğer kaliteler için de yaklaşık aynıdır.
     list = await readMedia(message, meta.variants.at(-1).url, signal, true);

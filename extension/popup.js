@@ -2,7 +2,7 @@
 // Kural: sayfadan gelen hiçbir değer (başlık, URL, hata metni) HTML olarak
 // yorumlanmaz. Tüm metinler textContent / value / title ile yazılır.
 
-const HLS_EXTENSION = "ts"; // offscreen birleştirmesi şimdilik .ts üretiyor.
+const HLS_EXTENSION = "mp4"; // TS yedeği gerekirse son uzantıyı background belirler.
 
 // ─── Küçük yardımcılar ──────────────────────────────────────────────────────
 function el(tag, className, text) {
