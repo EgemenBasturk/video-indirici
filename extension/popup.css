@@ -14,3 +14,9 @@ button { font: inherit; font-weight: 600; border: 0; border-radius: 7px; padding
 button:enabled:hover { filter: brightness(.93); }
 button:disabled { cursor: default; color: #52647c; background: #eef0f4; }
 [role=status]:not(:empty) { margin-top: 10px; }
+
+/* İptal düğmesi uzun adlarda da görünür kalsın. */
+#job { background: #e4edff; padding: 12px; border-radius: 10px; margin-bottom: 10px; overflow-wrap: anywhere; }
+#filename { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#cancel { float: right; color: #982a31; background: white; margin-left: 8px; }
+progress { width: 100%; accent-color: #214ac4; }

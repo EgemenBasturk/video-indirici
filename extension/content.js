@@ -27,3 +27,24 @@ observer.observe(document, {
   subtree: true, childList: true, attributes: true, attributeFilter: ["src", "type"]
 });
 scan(document);
+
+// detect-main.js sayfanın dünyasında (MAIN world) fetch/XHR yanıtlarının içeriğine
+// bakar ve bulduğu playlistleri window.postMessage ile bize yollar. Biz de
+// background'a iletiriz. Sayfa da postMessage atabildiği için gelen veriyi doğrula.
+const RELAY_MIMES = new Set(["application/vnd.apple.mpegurl", "application/dash+xml"]);
+
+window.addEventListener("message", event => {
+  const data = event.data;
+  if (event.source !== window || !data || data.source !== "video-indirici") return;
+  if (typeof data.url !== "string" || !/^https?:/i.test(data.url)) return;
+  if (!RELAY_MIMES.has(data.mime)) return;
+  try {
+    chrome.runtime.sendMessage({ kind: "video", url: data.url, mime: data.mime })?.catch?.(() => {});
+  } catch {
+    // Eklenti yeniden yüklendiyse bağlam geçersiz olur; sessizce geç.
+  }
+});
+
+// Bu betik detect-main.js'ten geç yüklenebilir (document_idle). Arada bulunanları
+// tekrar göndermesini iste.
+window.postMessage({ source: "video-indirici-content", type: "replay" }, "*");

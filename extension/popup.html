@@ -11,6 +11,13 @@
   <header><img src="icons/48.png" width="30" height="30" alt=""><h1>Video İndirici</h1><span id="count">0</span></header>
   <main>
     <p id="empty">Henüz video bulunamadı. Videoyu oynatmayı veya sayfayı yenilemeyi deneyin.</p>
+    <!-- Sekme değişse bile devam eden iş iptal edilebilsin. -->
+    <section id="job" hidden>
+      <button id="cancel">İptal</button>
+      <b id="filename"></b>
+      <div id="progressText"></div>
+      <progress aria-label="HLS indirme"></progress>
+    </section>
     <ul></ul>
     <div role="status"></div>
   </main>

@@ -20,6 +20,37 @@ function formatSize(bytes) {
   return bytes.toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " " + units[index];
 }
 
+let tabId;
+let job;
+async function command(action, fields) {
+  statusLine.textContent = "";
+  try {
+    const result = await chrome.runtime.sendMessage({ target: "hls", action, ...fields });
+    if (!result?.ok) statusLine.textContent = result?.error || "İşlem başarısız.";
+  } catch {
+    statusLine.textContent = "İndirme hizmetine ulaşılamadı.";
+  }
+}
+
+// Her parçada listeyi yeniden oluşturmak düğmelerin odağını kaybettirir.
+function showJob() {
+  const panel = document.querySelector("#job");
+  panel.hidden = !job || (!job.running && job.tabId !== tabId);
+  if (panel.hidden) return;
+  document.querySelector("#filename").textContent = job.filename;
+  const cancel = document.querySelector("#cancel");
+  cancel.hidden = !job.running;
+  cancel.onclick = () => command("cancel", { id: job.id });
+  const bar = panel.querySelector("progress");
+  bar.hidden = !job.running;
+  bar.max = job.total || 1;
+  bar.value = job.done;
+  let text = "Liste okunuyor…";
+  if (job.total) text = job.done + "/" + job.total + " parça · %" + Math.floor(100 * job.done / job.total);
+  if (job.downloadId != null) text += " · Kaydediliyor…";
+  document.querySelector("#progressText").textContent = job.running ? text : job.status;
+}
+
 function render(items) {
   list.replaceChildren();
   document.querySelector("#count").textContent = items.length;
@@ -41,10 +72,15 @@ function render(items) {
           statusLine.textContent = "İndirme başlatılamadı. Bağlantıyı kontrol edin.";
         }
       };
+    } else if (item.type === "hls") {
+      download.disabled = Boolean(job?.running);
+      download.onclick = () => command("start", {
+        tabId, url: item.url, filename: fileName(item.title, "ts")
+      });
     } else {
       // Yayın listesi tek başına oynatılabilir video dosyası değildir.
       download.disabled = true;
-      download.textContent = item.type === "video" ? "Tür belirsiz" : "v0.2'de";
+      download.textContent = item.type === "video" ? "Tür belirsiz" : "DASH desteklenmiyor";
     }
     row.querySelector(".copy").onclick = async () => {
       try {
@@ -61,11 +97,21 @@ function render(items) {
 async function init() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
-  const key = "videos:" + tab.id;
-  // Popup açıkken yeni istekler ve sonradan gelen boyutlar da görünsün.
+  tabId = tab.id;
+  const key = "videos:" + tabId;
+  const initial = await chrome.storage.session.get([key, "hls"]);
+  let items = initial[key] || [];
+  job = initial.hls;
+  showJob();
+  render(items);
   chrome.storage.session.onChanged.addListener(changes => {
-    if (changes[key]) render(changes[key].newValue || []);
+    const running = job?.running;
+    if (changes.hls) {
+      job = changes.hls.newValue;
+      showJob();
+    }
+    if (changes[key]) items = changes[key].newValue || [];
+    if (changes[key] || running !== job?.running) render(items);
   });
-  render((await chrome.storage.session.get(key))[key] || []);
 }
 init().catch(() => { statusLine.textContent = "Sekmenin video listesi okunamadı."; });
