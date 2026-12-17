@@ -1,0 +1,132 @@
+<!doctype html>
+<!--
+  Popup'ı sahte verilerle denemek için. Dosyayı tarayıcıda doğrudan aç
+  (file://…/extension/dev/popup-preview.html). Eklenti olarak açma: satır içi
+  <script> MV3 CSP'sine takılır. Gerçek popup.js / adscore.js / popup.css aynen
+  yüklenir; sadece chrome.* API'leri aşağıdaki küçük taklitle değiştirilir.
+-->
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Popup önizleme</title>
+  <!-- Göreli yollar (icons/48.png vb.) popup.html'deki gibi çözülsün. -->
+  <base href="../">
+  <link rel="stylesheet" href="popup.css">
+  <style>
+    html { background: #05070a; }
+    body { margin: 24px auto; box-shadow: 0 10px 40px rgba(0,0,0,.6); border-radius: 10px; overflow: hidden; }
+    #devlog { position: fixed; left: 8px; bottom: 8px; width: 300px; max-height: 40vh; overflow: auto; font: 11px/1.4 ui-monospace, monospace; color: #8b95a7; white-space: pre-wrap; }
+  </style>
+  <script>
+  (() => {
+    // ── Sahte önizleme resmi (canvas ile) ──
+    function fakeThumb(hue, label) {
+      const c = document.createElement("canvas");
+      c.width = 200; c.height = 112;
+      const g = c.getContext("2d");
+      const grad = g.createLinearGradient(0, 0, 200, 112);
+      grad.addColorStop(0, `hsl(${hue} 60% 35%)`);
+      grad.addColorStop(1, `hsl(${hue + 40} 70% 15%)`);
+      g.fillStyle = grad; g.fillRect(0, 0, 200, 112);
+      g.fillStyle = "rgba(255,255,255,.85)"; g.font = "bold 20px system-ui";
+      g.fillText(label, 14, 64);
+      return c.toDataURL("image/jpeg", 0.7);
+    }
+
+    const D = 2712.4; // 45 dk 12 sn
+    const variant = (h, res, bw) => ({
+      url: `https://cdn.dizi.example/ep5/${h}p/index.m3u8`, bandwidth: bw, resolution: res,
+      height: h, codecs: "avc1.640028,mp4a.40.2", estSize: Math.round(bw * D / 8)
+    });
+    const variants = [variant(1080, "1920x1080", 3500000), variant(720, "1280x720", 1800000), variant(480, "854x480", 800000)];
+    const meta = (extra) => ({ status: "done", error: null, duration: null, thumb: null, width: null, height: null,
+      isMaster: false, variants: [], parent: null, ...extra });
+
+    const items = [
+      // 30 sn reklam mp4 (listede önce gelse de en alta inmeli)
+      { url: "https://s0.2mdn.net/videoplayback/preroll_30.mp4", pageUrl: "https://dizi.example/izle/5", type: "mp4",
+        size: 2100000, title: "Reklam", meta: meta({ duration: 30, thumb: fakeThumb(20, "REKLAM"), width: 1280, height: 720 }) },
+      // 45 dk dizi bölümü, master + 3 varyant. Başlıkta XSS denemesi: düz metin görünmeli.
+      { url: "https://cdn.dizi.example/ep5/master.m3u8", pageUrl: "https://dizi.example/izle/5", type: "hls", size: null,
+        title: "Dizi 1. Sezon 5. Bölüm <img src=x onerror=alert(1)>",
+        meta: meta({ duration: D, thumb: fakeThumb(220, "S01E05"), width: 1920, height: 1080, isMaster: true, variants }) },
+      // Varyant kaydı: master kartında seçenek olduğu için gizlenmeli.
+      { url: variants[1].url, pageUrl: "https://dizi.example/izle/5", type: "hls", size: null, title: "Dizi 1. Sezon 5. Bölüm",
+        meta: meta({ duration: D, parent: "https://cdn.dizi.example/ep5/master.m3u8" }) },
+      // Analizi süren kayıt: iskelet animasyonu, 4 sn sonra tamamlanır.
+      { url: "https://cdn.dizi.example/extra/fragman.mp4", pageUrl: "https://dizi.example/izle/5", type: "mp4",
+        size: 48000000, title: "Fragman", meta: meta({ status: "pending" }) },
+      // Hatalı kayıt.
+      { url: "https://player.example/stream?id=91", pageUrl: "https://dizi.example/izle/5", type: "hls", size: null,
+        title: "Yedek kaynak", meta: meta({ status: "error", error: "Liste alınamadı (HTTP 403)" }) }
+    ];
+
+    // ── chrome.* taklidi ──
+    const log = (...a) => {
+      let el = document.getElementById("devlog");
+      if (!el) { el = document.createElement("pre"); el.id = "devlog"; document.documentElement.append(el); }
+      el.textContent += a.join(" ") + "\n";
+      console.log(...a);
+    };
+    const session = { "videos:1": items, hls: null };
+    const local = {};
+    const listeners = [];
+    function setSession(patch) {
+      const changes = {};
+      for (const [k, v] of Object.entries(patch)) { changes[k] = { oldValue: session[k], newValue: v }; session[k] = v; }
+      listeners.forEach(fn => fn(changes));
+    }
+    const pick = (store, keys) => Object.fromEntries([].concat(keys).filter(k => k in store).map(k => [k, store[k]]));
+    let timer;
+
+    window.chrome = {
+      tabs: { query: async () => [{ id: 1, url: "https://dizi.example/izle/5", title: "Dizi" }] },
+      storage: {
+        session: { get: async k => structuredClone(pick(session, k)), onChanged: { addListener: fn => listeners.push(fn) } },
+        local: { get: async k => pick(local, k), set: async v => { Object.assign(local, v); log("storage.local.set", JSON.stringify(v)); } }
+      },
+      downloads: { download: async o => { log("downloads.download", JSON.stringify(o)); return 1; } },
+      runtime: {
+        sendMessage: async msg => {
+          log("runtime.sendMessage", JSON.stringify(msg));
+          if (msg.target !== "hls") return { ok: false };
+          if (msg.action === "start") {
+            const job = { id: "j1", tabId: 1, url: msg.url, filename: msg.filename, running: true, done: 0, total: 120 };
+            setSession({ hls: job });
+            timer = setInterval(() => {
+              const j = { ...session.hls, done: session.hls.done + 7 };
+              if (j.done >= j.total) { clearInterval(timer); Object.assign(j, { done: j.total, running: false, status: "İndirildi." }); }
+              setSession({ hls: j });
+            }, 300);
+            return { ok: true };
+          }
+          if (msg.action === "cancel") {
+            clearInterval(timer);
+            setSession({ hls: { ...session.hls, running: false, status: "İptal edildi." } });
+            return { ok: true };
+          }
+          return { ok: true };
+        }
+      }
+    };
+
+    // Bekleyen kaydın analizi 4 sn sonra biter (kart yerinde güncellenmeli).
+    setTimeout(() => {
+      const next = structuredClone(session["videos:1"]);
+      next[3].meta = meta({ duration: 151, thumb: fakeThumb(140, "FRAGMAN"), width: 1280, height: 720 });
+      setSession({ "videos:1": next });
+      log("pending → done");
+    }, 4000);
+
+    // #demo: otomatik olarak HLS indirmesini başlatır ve reklamları gizler.
+    if (location.hash === "#demo") setTimeout(() => {
+      document.querySelector(".card .download").click();
+      document.querySelector(".switch input").click();
+    }, 500);
+  })();
+  </script>
+  <script defer src="adscore.js"></script>
+  <script defer src="popup.js"></script>
+</head>
+<body></body>
+</html>

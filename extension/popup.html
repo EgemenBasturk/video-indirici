@@ -4,31 +4,10 @@
   <meta charset="utf-8">
   <title>Video İndirici</title>
   <link rel="stylesheet" href="popup.css">
-  <!-- defer sayesinde liste hazır olduğunda kod çalışır. -->
+  <!-- Arayüzün tamamını popup.js kurar; böylece dev/popup-preview.html aynı
+       kodu sahte verilerle birebir çalıştırabilir. adscore.js önce yüklenmeli. -->
+  <script defer src="adscore.js"></script>
   <script defer src="popup.js"></script>
 </head>
-<body>
-  <header><img src="icons/48.png" width="30" height="30" alt=""><h1>Video İndirici</h1><span id="count">0</span></header>
-  <main>
-    <p id="empty">Henüz video bulunamadı. Videoyu oynatmayı veya sayfayı yenilemeyi deneyin.</p>
-    <!-- Sekme değişse bile devam eden iş iptal edilebilsin. -->
-    <section id="job" hidden>
-      <button id="cancel">İptal</button>
-      <b id="filename"></b>
-      <div id="progressText"></div>
-      <progress aria-label="HLS indirme"></progress>
-    </section>
-    <ul></ul>
-    <div role="status"></div>
-  </main>
-  <!-- Tek bir şablondan her bağlantıya ayrı düğmeler üretiriz. -->
-  <template>
-    <li>
-      <strong></strong><span class="size"></span>
-      <div class="url"></div>
-      <button class="download">İndir</button>
-      <button class="copy">URL kopyala</button>
-    </li>
-  </template>
-</body>
+<body></body>
 </html>

@@ -25,7 +25,7 @@ function parsePlaylist(text, base) {
     if (!line) continue;
     if (line.startsWith("#EXT-X-STREAM-INF:")) {
       const fields = attributes(line);
-      variant = { bandwidth: Number(fields.BANDWIDTH) || 0, resolution: fields.RESOLUTION };
+      variant = { bandwidth: Number(fields.BANDWIDTH) || 0, resolution: fields.RESOLUTION ?? null, codecs: fields.CODECS ?? null };
     } else if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
       sequence = BigInt(line.split(":")[1]);
     } else if (/^#EXT-X-(SESSION-)?KEY:/.test(line)) {
@@ -174,6 +174,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     reply(true);
     return;
   }
+  if (message.action !== "start") return;
   const controller = active = new AbortController();
   const send = async (action, fields = {}) => {
     const result = await chrome.runtime.sendMessage({ target: "hls", id: message.id, action, ...fields });

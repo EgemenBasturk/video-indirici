@@ -66,15 +66,24 @@ function observe(tabId, url, contentType, size) {
     if (item) {
       // Aynı adres önce DOM'dan, sonra boyut bilgisiyle ağdan gelebilir.
       const nextSize = size ?? item.size;
-      const nextType = contentType && type !== "video" ? type : item.type;
+      // İçerik taramasının bulduğu gizli HLS listesini genel bir
+      // video/mp4 başlığıyla tekrar doğrudan dosyaya çevirmeyelim.
+      const nextType = contentType && type !== "video" && item.type !== "hls" ? type : item.type;
       if (nextSize === item.size && nextType === item.type) return;
+      if (nextType !== item.type) {
+        item.meta = emptyMeta();
+        groupVariants(list);
+      }
       Object.assign(item, { size: nextSize, type: nextType });
     } else {
-      list.push({ url, pageUrl: tab.url, type, size: size ?? null, title: tab.title || "Video" });
+      list.push({ url, pageUrl: tab.url, type, size: size ?? null, title: tab.title || "Video", meta: emptyMeta() });
+      groupVariants(list);
       // İmzalı URL'leri loglara yazmadan tespiti izleyebiliriz.
       console.info("Video bulundu", { tabId, type, count: list.length });
     }
     await session.set({ [key]: list });
+    if (!item) scheduleAnalysis(key, list.at(-1));
+    else if (item.meta?.status === "pending") scheduleAnalysis(key, item);
     await badge(tabId, list.length);
   });
 }
@@ -103,6 +112,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 });
 
 async function clearTab(id) {
+  forgetQueued(tabKey(id));
   await session.remove(tabKey(id));
   await badge(id, 0).catch(() => {}); // Kapanan sekmenin rozeti zaten yoktur.
 }
@@ -124,7 +134,7 @@ chrome.tabs.onUpdated.addListener((id, change) => {
 // Sekmeler arasında geçmek listeyi silmez: video zaten yüklendiyse
 // geri dönünce ağ isteği tekrarlanmaz, liste boş kalırdı.
 // Liste yalnızca sayfa yenilenince (yukarıda) veya sekme kapanınca silinir.
-chrome.tabs.onRemoved.addListener(id => enqueue(() => session.remove(tabKey(id))));
+chrome.tabs.onRemoved.addListener(id => enqueue(() => clearTab(id)));
 
 // İki sayfa aynı CDN'yi farklı Referer ile kullanabilir. Bu nedenle tek
 // HLS işi yürütürüz. Durumu oturumda saklayarak worker uykusundan koruruz.
@@ -134,7 +144,7 @@ const getJob = async () => (await session.get("hls")).hls;
 const putJob = hls => session.set({ hls });
 const removeHeaders = () => dnr.updateSessionRules({ removeRuleIds: [ruleId] });
 
-async function prepareHosts(job, hosts) {
+async function prepareHosts(job, hosts, id = ruleId) {
   const domains = [...new Set([...job.hosts, ...hosts])];
   if (domains.length === job.hosts.length) return;
   const page = new URL(job.pageUrl);
@@ -142,12 +152,12 @@ async function prepareHosts(job, hosts) {
   // Yalnızca eklentinin ilgili sunuculara yaptığı fetch'ler değişsin.
   // Kuralı tek işlemde yenilemek önceki sunucuları da kapsamda tutar.
   await dnr.updateSessionRules({
-    removeRuleIds: [ruleId],
+    removeRuleIds: [id],
     addRules: [{
-      id: ruleId,
+      id,
       condition: {
         initiatorDomains: [chrome.runtime.id], requestDomains: domains,
-        resourceTypes: ["xmlhttprequest"]
+        resourceTypes: id === ruleId ? ["xmlhttprequest"] : ["xmlhttprequest", "media"]
       },
       action: { type: "modifyHeaders", requestHeaders: [
         { header: "Referer", operation: "set", value: page.href },
@@ -155,7 +165,8 @@ async function prepareHosts(job, hosts) {
       ] }
     }]
   });
-  await putJob({ ...job, hosts: domains });
+  if (id === ruleId) await putJob({ ...job, hosts: domains });
+  else job.hosts = domains;
 }
 
 async function finish(job, status) {
@@ -166,23 +177,30 @@ async function finish(job, status) {
   } finally {
     await chrome.offscreen.closeDocument().catch(() => {});
     await putJob({ ...job, hosts: [], running: false, status });
+    paused = false;
+    pump();
   }
 }
 
 async function startJob(message) {
   const key = tabKey(message.tabId);
-  const item = (await session.get(key))[key]?.find(v => v.url === message.url && v.type === "hls");
+  const list = (await session.get(key))[key] || [];
+  // Oynatıcı yalnızca bir kaliteyi istemiş olabilir. Diğer kalitelerin
+  // URL'leri ana kayıtta doğrulanır, indirme seçilen adresten yapılır.
+  const item = list.find(v => v.url === message.url && v.type === "hls") ||
+    list.find(v => v.type === "hls" && v.meta?.variants.some(variant => variant.url === message.url));
   if (!item || !/^https?:\/\//i.test(item.pageUrl)) throw Error("Sayfayı yenileyip tekrar deneyin.");
   const job = {
-    id: crypto.randomUUID(), tabId: message.tabId, url: item.url, pageUrl: item.pageUrl,
-    filename: message.filename, hosts: [], running: true, done: 0, total: 0
+    id: crypto.randomUUID(), tabId: message.tabId, url: message.url, pageUrl: item.pageUrl, title: item.title,
+    filename: message.filename || (item.title.replace(/[\\/:*?"<>|]/g, "_") + ".ts"), hosts: [], running: true, done: 0, total: 0
   };
-  await putJob(job);
+  paused = true;
   try {
-    await chrome.offscreen.createDocument({
-      url: "offscreen.html", reasons: ["BLOBS"],
-      justification: "HLS parçalarını birleştirip indirme için Blob adresi oluşturmak."
-    });
+    await putJob(job);
+    // Ayrı kural kimlikleri aynı CDN'deki başlık çakışmasını tek başına
+    // önlemez. Çalışan analizlerin kurallarını kaldırmasını bekle.
+    await Promise.allSettled([...running.values()].map(task => task.promise));
+    await ensureDocument();
     const started = await chrome.runtime.sendMessage({ target: "offscreen", action: "start", id: job.id, url: job.url });
     if (!started) throw Error("İndirme belgesi yanıt vermedi.");
   } catch (error) {
@@ -246,11 +264,150 @@ chrome.downloads.onChanged.addListener(delta => {
   });
 });
 
-// Worker uyanınca önceki belge çökmüşse kilitli bir iş ve geçici kural
-// bırakma. Yaşayan belgenin yürüttüğü indirmeye ise dokunma.
+// İki analiz aynı anda belge açmaya çalışırsa tek oluşturma işlemini paylaşır.
+let opening;
+function ensureDocument() {
+  if (!opening) {
+    opening = (async () => {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+      if (!contexts.length) await chrome.offscreen.createDocument({
+        url: "offscreen.html", reasons: ["BLOBS"],
+        justification: "Video önizlemesi oluşturmak ve HLS parçalarını Blob olarak birleştirmek."
+      });
+    })().finally(() => { opening = null; });
+  }
+  return opening;
+}
+
+function emptyMeta() {
+  return {
+    status: "pending", error: null, duration: null, thumb: null,
+    width: null, height: null, isMaster: false, variants: [], parent: null
+  };
+}
+
+// Yeni kayıt veya analiz sonucu hangi sırayla gelirse gelsin aynı grupları üret.
+function groupVariants(list) {
+  const parents = new Map();
+  for (const item of list) {
+    if (item.meta?.isMaster) {
+      for (const variant of item.meta.variants) parents.set(variant.url, item.url);
+    }
+  }
+  for (const item of list) {
+    if (item.meta && !item.meta.isMaster) item.meta.parent = parents.get(item.url) || null;
+  }
+}
+
+const slots = [301, 302];
+const queue = [];
+const running = new Map();
+let paused = true;
+
+// Sayfadan ayrılınca artık gösterilmeyecek önizlemeleri başlatma.
+function forgetQueued(key) {
+  for (let i = queue.length - 1; i >= 0; i--) {
+    queue[i].keys.delete(key);
+    if (!queue[i].keys.size) queue.splice(i, 1);
+  }
+  for (const task of running.values()) task.keys.delete(key);
+}
+
+function scheduleAnalysis(key, item) {
+  // Aynı URL iki sekmede bekliyorsa sonucu ikisine de dağıt.
+  const existing = [...running.values(), ...queue].find(task => task.url === item.url);
+  if (existing) {
+    existing.keys.add(key);
+    if (queue.includes(existing)) existing.type = item.type;
+    return;
+  }
+  queue.push({ keys: new Set([key]), url: item.url, type: item.type, pageUrl: item.pageUrl, hosts: [] });
+  pump();
+}
+
+function pump() {
+  if (paused) return;
+  for (const id of slots) {
+    if (running.has(id)) continue;
+    // Aynı sayfanın analizleri aynı başlık değerlerini kullanabilir.
+    const other = running.values().next().value;
+    const index = queue.findIndex(task => !other || other.pageUrl === task.pageUrl);
+    if (index < 0) return;
+    const [task] = queue.splice(index, 1);
+    running.set(id, task);
+    task.promise = runAnalysis(id, task).finally(() => {
+      running.delete(id);
+      pump();
+    });
+  }
+}
+
+async function runAnalysis(id, task) {
+  const { url, type, pageUrl } = task;
+  let meta = emptyMeta();
+  try {
+    if (!["hls", "mp4", "webm"].includes(type)) throw Error("Bu tür için önizleme desteklenmiyor.");
+    await ensureDocument();
+    await prepareHosts(task, [new URL(url).hostname], id);
+    const result = await chrome.runtime.sendMessage({
+      target: "offscreen", action: "analyze", id, url, type, pageUrl, meta
+    });
+    if (!result) throw Error("Analiz belgesi yanıt vermedi.");
+    meta = result;
+  } catch (error) {
+    meta.status = "error";
+    meta.error = error.message;
+  } finally {
+    await dnr.updateSessionRules({ removeRuleIds: [id] }).catch(error => console.error("Analiz kuralı", error));
+  }
+  // Eski listeyi yazmak, analiz sürerken bulunan videoları silerdi.
+  enqueue(async () => {
+    for (const key of task.keys) {
+      const list = (await session.get(key))[key] || [];
+      const item = list.find(v => v.url === url && v.meta?.status === "pending");
+      if (!item) continue;
+      if (item.type !== type) {
+        scheduleAnalysis(key, item);
+        continue;
+      }
+      item.meta = { ...meta };
+      groupVariants(list);
+      await session.set({ [key]: list });
+    }
+  });
+}
+
+// Varyant, parça ve anahtar farklı sunucularda olabilir. Her yeni
+// sunucunun kuralı kurulmadan offscreen isteğe başlamaz.
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message.action !== "analysisHosts" || sender.url !== chrome.runtime.getURL("offscreen.html")) return;
+  const task = running.get(message.id);
+  if (!task) {
+    reply({ ok: false });
+    return;
+  }
+  prepareHosts(task, [message.host], message.id).then(
+    () => reply({ ok: true }), error => reply({ ok: false, error: error.message })
+  );
+  return true;
+});
+
+// Worker uyandığında kalıcı olmayan kuyruğu oturum kayıtlarından kur.
 serializeHls(async () => {
   const job = await getJob();
-  if (!job?.running) return;
-  const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
-  if (!contexts.length) await finish(job, "İndirme belgesi kapandı. Tekrar deneyin.");
+  await dnr.updateSessionRules({ removeRuleIds: slots });
+  if (job?.running) {
+    const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
+    if (!contexts.length) await finish(job, "İndirme belgesi kapandı. Tekrar deneyin.");
+  } else {
+    paused = false;
+  }
+  const stored = await session.get(null);
+  for (const [key, list] of Object.entries(stored)) {
+    if (!key.startsWith("videos:")) continue;
+    for (const item of list) {
+      if (item.meta?.status === "pending") scheduleAnalysis(key, item);
+    }
+  }
+  pump();
 });

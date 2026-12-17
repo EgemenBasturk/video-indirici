@@ -1,4 +1,4 @@
-# Video İndirici v0.2
+# Video İndirici v0.3
 
 ## Chrome'a yükleme
 
@@ -11,9 +11,17 @@
 
 Rozet sekmedeki benzersiz bağlantı sayısını gösterir. Sekme değiştirince liste korunur. Sayfa yeniden yüklenince veya sekme kapanınca da kayıtlar silinir. Arka planda yeni istekler gelirse liste tekrar dolabilir. Adresler oturum belleğinde tutulur. Kopyaladığın bağlantılar geçici erişim bilgileri içerebilir.
 
+## Otomatik analiz ve önizleme
+
+Video bulunduğunda eklenti indirme düğmesine basılmadan da ağ isteği yapar. MP4 ve WebM için sürenin %10'undaki kareye gider. HLS için en düşük bant genişlikli listenin orta parçasını ve gerekiyorsa AES-128 anahtarını alır. Analiz istekleri de aşağıda açıklanan Referer ve Origin başlıklarını kullanır.
+
+Aynı sayfadan en fazla iki analiz çalışır. HLS indirme başlarken çalışan analizler tamamlanır, kalanlar indirme bitince devam eder. Analiz başına süre sınırı 15 saniyedir. Sunucu görüntünün okunmasına izin vermezse küçük resim boş kalabilir. Süre EXTINF toplamıdır. Tahmini boyut, saniye cinsinden süre ile bit/s cinsinden BANDWIDTH çarpımının sekize bölünmesiyle hesaplanır.
+
+Önizlemede MPEG-TS görüntü izini tarayıcının oynatabileceği fMP4'e çevirmek için [mux.js 6.3.0](https://www.npmjs.com/package/mux.js/v/6.3.0) kullanılır. npm paketindeki `dist/mux.min.js` dosyası yerel olarak `vendor/mux.min.js` yolundan yüklenir. [Apache 2.0 lisansı](vendor/LICENSE-muxjs) aynı klasördedir. Derleme gerekmez.
+
 ## HLS indirme
 
-Chrome 116 veya üstünde HLS satırındaki **İndir** düğmesine bas. Ana listede en yüksek BANDWIDTH değerine sahip varyant seçilir. Çıktı **başlık.ts** olarak kaydedilir. VLC ile açılır, MP4'e çevirme v0.3 için planlanıyor.
+Chrome 116 veya üstünde HLS satırındaki **İndir** düğmesine bas. Ana listede kalite seçebilirsin. Varsayılan seçim en yüksek BANDWIDTH değerine sahip varyanttır. Çıktı **başlık.ts** olarak kaydedilir. VLC ile açılır. Dosya MP4'e dönüştürülmez.
 
 Popup kapalıyken de indirme sürer. Tekrar açarak parça sayısını ve yüzdeyi görebilir, **İptal** ile durdurabilirsin. Aynı anda tek HLS işi çalışır. Eklenti, liste, parça ve anahtar sunucularına yaptığı isteklerde sayfa adresini (sorgu dahil) Referer, sayfa kökenini Origin olarak gönderir. Geçici kural iş sonunda kaldırılır.
 
