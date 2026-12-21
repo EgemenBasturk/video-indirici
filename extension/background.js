@@ -59,15 +59,39 @@ function badge(tabId, count) {
   return chrome.action.setBadgeText({ tabId, text: count ? String(count) : "" });
 }
 
+function bareUrl(url) {
+  return url.split(/[?#]/, 1)[0];
+}
+
+function visibleCount(list) {
+  return list.filter(item => !item.meta?.parent).length;
+}
+
 function observe(tabId, url, contentType, size) {
   if (tabId < 0 || unsupported(url) || !isVideoUrl(url, contentType)) return;
   enqueue(async () => {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab || unsupported(tab.url)) return; // İstek işlenirken sekme kapanmış olabilir.
     const key = tabKey(tabId);
-    const list = (await session.get(key))[key] || [];
+    const partKey = "parts:" + tabId;
+    const stored = await session.get([key, partKey]);
+    const list = stored[key] || [];
+    const known = new Set(stored[partKey]);
     const item = list.find(entry => entry.url === url);
     const type = videoType(url, contentType);
+    const path = new URL(url).pathname;
+    const directType = type === "video" ? item?.type : type;
+    const tiny = item?.type !== "hls" && ["mp4", "webm"].includes(directType)
+      && size != null && size < 65536;
+    if (tiny || /(?:^|\/)init(?:[./_-]|$)|\.(?:m4i|cmfv)$/i.test(path) || known.has(bareUrl(url)) || known.has(url)) {
+      if (tiny) known.add(url);
+      if (item) list.splice(list.indexOf(item), 1);
+      if (tiny || item) {
+        await session.set({[key]:list, [partKey]:[...known]});
+        await badge(tabId,visibleCount(list));
+      }
+      return;
+    }
     if (item) {
       // Aynı adres önce DOM'dan, sonra boyut bilgisiyle ağdan gelebilir.
       const nextSize = size ?? item.size;
@@ -89,7 +113,7 @@ function observe(tabId, url, contentType, size) {
     await session.set({ [key]: list });
     if (!item) scheduleAnalysis(key, list.at(-1));
     else if (item.meta?.status === "pending") scheduleAnalysis(key, item);
-    await badge(tabId, list.length);
+    await badge(tabId, visibleCount(list));
   });
 }
 
@@ -108,7 +132,7 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
   // 206 yanıtında Content-Length yalnızca istenen aralığın uzunluğudur.
   const total = header("content-range")?.match(/\/(\d+)$/)?.[1];
   const bytes = Number(total ?? (statusCode === 200 ? header("content-length") : undefined));
-  observe(tabId, url, header("content-type"), Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null);
+  observe(tabId, url, header("content-type"), Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null);
 }, filter, ["responseHeaders"]);
 
 chrome.runtime.onMessage.addListener((message, sender) => {
@@ -120,7 +144,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 async function clearTab(id) {
   forgetQueued(tabKey(id));
-  await session.remove(tabKey(id));
+  await session.remove([tabKey(id), "parts:" + id]);
   await badge(id, 0).catch(() => {}); // Kapanan sekmenin rozeti zaten yoktur.
 }
 
@@ -313,13 +337,18 @@ function emptyMeta() {
 // Yeni kayıt veya analiz sonucu hangi sırayla gelirse gelsin aynı grupları üret.
 function groupVariants(list) {
   const parents = new Map();
+  const renditions = new Map();
   for (const item of list) {
     if (item.meta?.isMaster) {
+      for (const url of item.meta.renditions || []) renditions.set(url,item.url);
       for (const variant of item.meta.variants) parents.set(variant.url, item.url);
     }
   }
   for (const item of list) {
-    if (item.meta && !item.meta.isMaster) item.meta.parent = parents.get(item.url) || null;
+    if (item.meta && !item.meta.isMaster) {
+      item.meta.parent = parents.get(item.url) || renditions.get(item.url) || null;
+      if (renditions.has(item.url)) item.meta.kind = "audio";
+    }
   }
 }
 
@@ -394,9 +423,19 @@ async function runAnalysis(id, task) {
         scheduleAnalysis(key, item);
         continue;
       }
-      item.meta = { ...meta };
-      groupVariants(list);
-      await session.set({ [key]: list });
+      const {partUrls = [], ...details} = meta;
+      item.meta = { ...details };
+      const tabId = Number(key.slice("videos:".length));
+      const partKey = "parts:" + tabId;
+      const known = new Set((await session.get(partKey))[partKey]);
+      for (const part of partUrls) {
+        known.add(part);
+        known.add(bareUrl(part));
+      }
+      const kept = list.filter(v => !known.has(v.url) && !known.has(bareUrl(v.url)));
+      groupVariants(kept);
+      await session.set({ [key]: kept, [partKey]: [...known] });
+      await badge(tabId,visibleCount(kept));
     }
   });
 }

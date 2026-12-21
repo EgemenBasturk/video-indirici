@@ -61,6 +61,29 @@
         title: "Yedek kaynak", meta: meta({ status: "error", error: "Liste alınamadı (HTTP 403)" }) }
     ];
 
+    // ── Gruplama senaryosu: aynı 0:39'luk video 4 kaynaktan ──
+    // 1 HLS master (varyantlı) + 2 MP4 + 1 hatalı HLS. Süreler ±1 sn içinde,
+    // başlık aynı → tek kart, "+3 kaynak". Ana kaynak master olmalı; master'ın
+    // resmi yok, gruptaki mp4'ün resmi kullanılmalı.
+    const G = 39.2, GT = "Kısa film: Kıyıda";
+    const gv = (h, res, bw) => ({ url: `https://media.kisa.example/k1/${h}p/index.m3u8`, bandwidth: bw, resolution: res,
+      height: h, codecs: "avc1.64001f,mp4a.40.2", estSize: Math.round(bw * G / 8) });
+    const grupItems = [
+      { url: "https://media.kisa.example/k1/360.mp4", pageUrl: "https://kisa.example/k1", type: "mp4", size: 2900000,
+        title: GT, meta: meta({ duration: 39.0, thumb: fakeThumb(190, "KIYIDA"), width: 640, height: 360 }) },
+      { url: "https://media.kisa.example/k1/master.m3u8", pageUrl: "https://kisa.example/k1", type: "hls", size: null,
+        title: GT, meta: meta({ duration: G, width: 1920, height: 1080, isMaster: true,
+          variants: [gv(1080, "1920x1080", 4000000), gv(720, "1280x720", 2000000)] }) },
+      { url: "https://media.kisa.example/k1/720.mp4?sig=abc123&exp=1767225600", pageUrl: "https://kisa.example/k1", type: "mp4",
+        size: 9800000, title: GT, meta: meta({ duration: 38.8, width: 1280, height: 720 }) },
+      { url: "https://edge.bozuk.example/hls/k1/playlist.m3u8", pageUrl: "https://kisa.example/k1", type: "hls", size: null,
+        title: GT, meta: meta({ status: "error", duration: 39.6, error: "Parça listesi okunamadı (HTTP 410). Kaynak süresi dolmuş olabilir." }) },
+      // Süresi bilinmeyen, aynı başlıklı kayıt: gruplanMAMALI.
+      { url: "https://media.kisa.example/k1/teaser.webm", pageUrl: "https://kisa.example/k1", type: "webm", size: 700000,
+        title: GT, meta: meta({ status: "error", error: "Süre okunamadı" }) }
+    ];
+    const grup = location.hash === "#grup";
+
     // ── chrome.* taklidi ──
     const log = (...a) => {
       let el = document.getElementById("devlog");
@@ -68,7 +91,7 @@
       el.textContent += a.join(" ") + "\n";
       console.log(...a);
     };
-    const session = { "videos:1": items, hls: null };
+    const session = { "videos:1": grup ? grupItems : items.concat(grupItems), hls: null };
     const local = {};
     const listeners = [];
     function setSession(patch) {
@@ -90,6 +113,8 @@
         sendMessage: async msg => {
           log("runtime.sendMessage", JSON.stringify(msg));
           if (msg.target !== "hls") return { ok: false };
+          // Kırmızı durum satırını göstermek için: bozuk kaynak gerçek bir indirme hatası verir.
+          if (msg.action === "start" && /bozuk/.test(msg.url)) return { ok: false, error: "İndirme başlatılamadı: liste alınamadı (HTTP 410)." };
           if (msg.action === "start") {
             const job = { id: "j1", tabId: 1, url: msg.url, filename: msg.filename, running: true, done: 0, total: 120 };
             setSession({ hls: job });
@@ -111,12 +136,19 @@
     };
 
     // Bekleyen kaydın analizi 4 sn sonra biter (kart yerinde güncellenmeli).
-    setTimeout(() => {
+    if (!grup) setTimeout(() => {
       const next = structuredClone(session["videos:1"]);
       next[3].meta = meta({ duration: 151, thumb: fakeThumb(140, "FRAGMAN"), width: 1280, height: 720 });
       setSession({ "videos:1": next });
       log("pending → done");
     }, 4000);
+
+    // #grup: grubu açar, hatalı kaynağı indirmeyi dener (kırmızı durum satırı).
+    if (grup) setTimeout(() => {
+      document.querySelector(".card .more:not([hidden])").click();
+      const rows = [...document.querySelectorAll(".source")];
+      rows.find(r => r.textContent.includes("bozuk")).querySelector(".icon-btn").click();
+    }, 400);
 
     // #demo: otomatik olarak HLS indirmesini başlatır ve reklamları gizler.
     if (location.hash === "#demo") setTimeout(() => {

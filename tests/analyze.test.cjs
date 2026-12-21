@@ -111,6 +111,7 @@ test("Kuyruk iki analizle sınırlı, aynı URL tek istek, kurallar ayrı ve ge�
     tabs:{onUpdated:event,onRemoved:event}, downloads:{onChanged:event},
     storage:{session:{get:async () => store, set:async fields => Object.assign(store, fields)}},
     webRequest:{onBeforeRequest:event,onHeadersReceived:event},
+    action:{setBadgeText:async()=>{}},
     declarativeNetRequest:{async updateSessionRules({removeRuleIds,addRules = []}) {
       removeRuleIds.forEach(id => rules.delete(id));
       addRules.forEach(rule => rules.add(rule.id));

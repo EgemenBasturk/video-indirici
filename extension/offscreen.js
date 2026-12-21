@@ -19,7 +19,7 @@ function resolveUrl(path, base) {
 function parsePlaylist(text, base) {
   const lines = text.trim().split(/\r?\n/).map(line => line.trim());
   if (lines.shift() !== "#EXTM3U") throw Error("Geçerli bir M3U8 listesi bulunamadı.");
-  const variants = [], segments = [];
+  const variants = [], segments = [], renditions = [];
   const audioGroups = new Map();
   let map = null, rangeText = null;
   function range(text, url, previous) {
@@ -37,6 +37,9 @@ function parsePlaylist(text, base) {
     if (!line) continue;
     if (line.startsWith("#EXT-X-MEDIA:")) {
       const fields = attributes(line);
+      if (fields.URI && ["AUDIO","SUBTITLES"].includes(fields.TYPE)) {
+        renditions.push(resolveUrl(fields.URI, base));
+      }
       if (fields.TYPE === "AUDIO" && fields.URI && fields["GROUP-ID"]) {
         const group = fields["GROUP-ID"];
         if (!audioGroups.has(group) || fields.DEFAULT === "YES") {
@@ -85,7 +88,7 @@ function parsePlaylist(text, base) {
     v.audio = audioGroups.get(v.audioGroup);
     v.hasSeparateAudio = Boolean(v.audio);
   }
-  return { variants, segments };
+  return { variants, segments, renditions };
 }
 
 // HLS'te açık IV yoksa medya sıra numarası 16 bayta soldan sıfırla

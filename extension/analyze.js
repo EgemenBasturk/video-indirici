@@ -27,10 +27,23 @@ async function readMedia(message, url, signal, playlist = false, range = null) {
   return request(url, signal, playlist, range);
 }
 
+// Önizleme sonradan başarısız olsa da ayrıştırılan bağlantıları koru.
+function inspectPlaylist(list, meta) {
+  const parsed = parsePlaylist(list.data, list.base);
+  const parts = new Set(meta.partUrls);
+  for (const segment of parsed.segments) {
+    parts.add(segment.url);
+    if (segment.map) parts.add(segment.map.url);
+  }
+  meta.partUrls = [...parts];
+  if (parsed.renditions.length) meta.renditions = parsed.renditions;
+  return parsed;
+}
+
 async function previewSegment(message, meta, signal) {
   let list = await readMedia(message, message.url, signal, true);
   meta.duration = mediaDuration(list.data);
-  let parsed = parsePlaylist(list.data, list.base);
+  let parsed = inspectPlaylist(list, meta);
   if (parsed.variants.length) {
     meta.isMaster = true;
     const audio = parsed.variants.find(v => v.audio)?.audio;
@@ -41,7 +54,7 @@ async function previewSegment(message, meta, signal) {
     list = await readMedia(message, meta.variants.at(-1).url, signal, true);
     meta.duration = mediaDuration(list.data);
     meta.variants = variantList(parsed.variants, meta.duration);
-    parsed = parsePlaylist(list.data, list.base);
+    parsed = inspectPlaylist(list, meta);
   }
   const segment = parsed.segments[Math.floor(parsed.segments.length / 2)];
   if (!segment) throw Error("Önizleme için parça bulunamadı.");
@@ -54,7 +67,9 @@ async function previewSegment(message, meta, signal) {
   const data = await load(segment);
   if (segment.map) {
     const init = new Uint8Array(await load(segment.map));
-    return {codec:muxjs.mp4.probe.tracks(init).map(t => t.codec).join(","), chunks:[init,new Uint8Array(data)]};
+    const tracks = muxjs.mp4.probe.tracks(init);
+    if (tracks.length && tracks.every(t => t.type === "audio")) return {audioOnly:true};
+    return {codec:tracks.map(t => t.codec).join(","), chunks:[init,new Uint8Array(data)]};
   }
   return stripFakeHeader(data);
 }
@@ -64,8 +79,9 @@ async function previewSegment(message, meta, signal) {
 function transmux(bytes) {
   const mux = new muxjs.mp4.Transmuxer({ remux: false });
   const chunks = [];
-  let codec;
+  let codec, hasAudio = false;
   mux.on("data", part => {
+    if (part.type === "audio") hasAudio = true;
     if (part.type !== "video") return;
     if (!codec) {
       codec = muxjs.mp4.probe.tracks(part.initSegment)[0].codec;
@@ -76,6 +92,7 @@ function transmux(bytes) {
   try {
     mux.push(new Uint8Array(bytes));
     mux.flush();
+    if (!codec && hasAudio) return {audioOnly:true};
     if (!codec) throw Error("Parçada görüntü izi bulunamadı.");
     return { codec, chunks };
   } finally {
@@ -109,7 +126,13 @@ async function capture(message, meta, signal) {
     if (message.type === "hls") {
       const bytes = await previewSegment(message, meta, signal);
       signal.throwIfAborted();
-      const { codec, chunks } = bytes.chunks ? bytes : transmux(bytes);
+      const preview = bytes.chunks || bytes.audioOnly ? bytes : transmux(bytes);
+      if (preview.audioOnly) {
+        meta.kind = "audio";
+        meta.thumb = null;
+        return;
+      }
+      const {codec, chunks} = preview;
       const source = new MediaSource();
       objectUrl = URL.createObjectURL(source);
       video.src = objectUrl;
