@@ -1,3 +1,8 @@
+function unsupported(url) {
+  try { return /(^|\.)(youtube\.com|youtu\.be|googlevideo\.com)$/i.test(new URL(url).hostname.replace(/\.$/,"")); }
+  catch { return false; }
+}
+
 // URL'nin sorgu kısmı imza veya başka bir dosya adı içerebilir.
 // Bu yüzden sadece yolun sonuna bakar, indirme için tam URL'yi saklarız.
 function isVideoUrl(url, contentType = "") {
@@ -55,10 +60,10 @@ function badge(tabId, count) {
 }
 
 function observe(tabId, url, contentType, size) {
-  if (tabId < 0 || !isVideoUrl(url, contentType)) return;
+  if (tabId < 0 || unsupported(url) || !isVideoUrl(url, contentType)) return;
   enqueue(async () => {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (!tab) return; // İstek işlenirken sekme kapanmış olabilir.
+    if (!tab || unsupported(tab.url)) return; // İstek işlenirken sekme kapanmış olabilir.
     const key = tabKey(tabId);
     const list = (await session.get(key))[key] || [];
     const item = list.find(entry => entry.url === url);
@@ -91,12 +96,14 @@ function observe(tabId, url, contentType, size) {
 // Oynatıcılar fetch veya XHR kullanabilir. Yalnızca media isteklerini
 // seçmek bunları kaçırır. Hiçbir dinleyici isteği durdurmaz veya değiştirmez.
 const filter = { urls: ["<all_urls>"] };
-chrome.webRequest.onBeforeRequest.addListener(({ tabId, url }) => {
+chrome.webRequest.onBeforeRequest.addListener(({ tabId, url, initiator }) => {
+  if (unsupported(initiator)) return;
   observe(tabId, url);
 }, filter);
 
 chrome.webRequest.onHeadersReceived.addListener(details => {
   const { tabId, url, responseHeaders = [], statusCode } = details;
+  if (unsupported(details.initiator)) return;
   const header = name => responseHeaders.find(h => h.name.toLowerCase() === name)?.value;
   // 206 yanıtında Content-Length yalnızca istenen aralığın uzunluğudur.
   const total = header("content-range")?.match(/\/(\d+)$/)?.[1];
@@ -106,7 +113,7 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
 
 chrome.runtime.onMessage.addListener((message, sender) => {
   // Sekme kimliği sayfadan değil Chrome'un verdiği göndericiden gelir.
-  if (message?.kind === "video" && sender.tab && typeof message.url === "string") {
+  if (!unsupported(sender.url) && message?.kind === "video" && sender.tab && typeof message.url === "string") {
     observe(sender.tab.id, message.url, message.mime);
   }
 });
@@ -189,10 +196,6 @@ async function startJob(message) {
   // URL'leri ana kayıtta doğrulanır, indirme seçilen adresten yapılır.
   // Popup doğrudan kalite URL'sini yolladığında medya listesi ses
   // grubunu içermediği için ana kaydın bilgisini burada denetliyoruz.
-  if (list.some(v => v.meta?.variants?.some(option =>
-    option.url === message.url && option.hasSeparateAudio))) {
-    throw Error("Ayrı ses kanallı yayın henüz desteklenmiyor");
-  }
   const item = list.find(v => v.url === message.url && v.type === "hls") ||
     list.find(v => v.type === "hls" && v.meta?.variants.some(variant => variant.url === message.url));
   if (!item || !/^https?:\/\//i.test(item.pageUrl)) throw Error("Sayfayı yenileyip tekrar deneyin.");
@@ -209,8 +212,8 @@ async function startJob(message) {
     await ensureDocument();
     // URL tek başına bir medya listesi olabilir. Analiz başarısızsa
     // aynı sekmedeki olası ana listeleri indirme öncesinde doğrula.
-    const known = list.some(v => v.meta?.variants?.some(option => option.url === job.url));
-    const candidates = known || item.meta?.isMaster ? [] : list.filter(v =>
+    const known = list.find(v => v.meta?.variants?.some(option => option.url === job.url));
+    const candidates = known ? [known.url] : item.meta?.isMaster ? [] : list.filter(v =>
       v.type === "hls" && v.url !== job.url && v.meta?.status !== "done" &&
       !v.meta?.variants?.length && !v.meta?.parent).map(v => v.url);
     const started = await chrome.runtime.sendMessage({

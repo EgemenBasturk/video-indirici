@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { scoreItem, AD_THRESHOLD } = require("../extension/adscore.js");
+const { scoreItem, relativeDurationSignal, AD_THRESHOLD } = require("../extension/adscore.js");
+const PAGE = { longestDuration: 2700 }; // sayfada 45 dk'lık bir bölüm var
 
 const item = (url, duration, extra = {}) => ({
   url, type: extra.type || "hls", size: extra.size ?? null, title: "Bölüm",
@@ -13,8 +14,8 @@ const item = (url, duration, extra = {}) => ({
     : { status: "done", duration, ...extra.meta }
 });
 
-test("30 sn'lik mp4 reklam sayılır, nedeni yazılır", () => {
-  const r = scoreItem(item("https://cdn.site.com/v/abc.mp4", 30, { type: "mp4", size: 2e6 }));
+test("45 dk'lık bölümün yanındaki 30 sn'lik mp4 reklam sayılır, nedeni yazılır", () => {
+  const r = scoreItem(item("https://cdn.site.com/v/abc.mp4", 30, { type: "mp4", size: 2e6 }), PAGE);
   assert.equal(r.isAd, true);
   assert.ok(r.score >= AD_THRESHOLD && r.score <= 1);
   assert.ok(r.reasons.some(x => x.includes("30 sn")));
@@ -22,11 +23,11 @@ test("30 sn'lik mp4 reklam sayılır, nedeni yazılır", () => {
 });
 
 test("45 dakikalık bölüm ana içeriktir", () => {
-  const r = scoreItem(item("https://cdn.site.com/hls/master.m3u8", 2700));
+  const r = scoreItem(item("https://cdn.site.com/hls/master.m3u8", 2700), PAGE);
   assert.equal(r.isAd, false);
   assert.equal(r.unknown, false);
   assert.ok(r.score < 0.2);
-  assert.ok(r.reasons[0].includes("ana içerik"));
+  assert.ok(r.reasons.some(x => x.includes("en uzun")));
 });
 
 test("uzun süre, reklam alan adından daha güçlüdür", () => {
@@ -35,7 +36,7 @@ test("uzun süre, reklam alan adından daha güçlüdür", () => {
 });
 
 test("bilinen reklam alan adı + orta süre reklamdır (alt alan adı eşleşir)", () => {
-  const r = scoreItem(item("https://s0.2mdn.net/videoplayback/123/file.mp4", 120, { type: "mp4" }));
+  const r = scoreItem(item("https://s0.2mdn.net/videoplayback/123/file.mp4", 120, { type: "mp4" }), PAGE);
   assert.equal(r.isAd, true);
   assert.ok(r.reasons.some(x => x.includes("2mdn.net")));
 });
@@ -94,8 +95,45 @@ test("bozuk girdi çökmez", () => {
 });
 
 test("puan her zaman 0..1 aralığında", () => {
-  const r = scoreItem(item("https://pubads.g.doubleclick.net/vast/preroll.mp4", 15, { type: "mp4", size: 1e5 }));
+  const r = scoreItem(item("https://pubads.g.doubleclick.net/vast/preroll.mp4", 15, { type: "mp4", size: 1e5 }), PAGE);
   assert.equal(r.score, 1);
   const c = scoreItem(item("https://cdn.site.com/x.m3u8", 5000));
   assert.equal(c.score, 0);
+});
+
+// ─── Göreceli süre (relativeDurationSignal: kullanıcının fonksiyonu) ─────────
+
+test("göreceli: en uzunun %20'sinden kısa video → relativeShort sinyali", () => {
+  const s = relativeDurationSignal(30, 2700);
+  assert.ok(s, "null döndü: kısa video için sinyal bekleniyordu");
+  assert.ok(s.weight > 0);
+  assert.equal(typeof s.reason, "string");
+  assert.ok(s.reason.includes("%1"), "neden yüzdeyi içermeli, örn. '%1'");
+});
+
+test("göreceli: en uzun videonun kendisi → ana içerik (eksi ağırlık)", () => {
+  const s = relativeDurationSignal(2700, 2700);
+  assert.ok(s, "null döndü: en uzun video için sinyal bekleniyordu");
+  assert.ok(s.weight < 0);
+});
+
+test("göreceli: arada kalan süre (en uzunun yarısı) → sinyal yok", () => {
+  assert.equal(relativeDurationSignal(1350, 2700), null);
+});
+
+test("göreceli: en uzun bilinmiyorsa → sinyal yok", () => {
+  assert.equal(relativeDurationSignal(30, null), null);
+});
+
+test("Twitter durumu: sayfadaki en uzun video 45 sn → kısa videolar reklam SAYILMAZ", () => {
+  assert.equal(relativeDurationSignal(20, 45), null);
+  const r = scoreItem(item("https://video.twimg.com/ext_tw_video/1/pu/pl/x.m3u8", 20), { longestDuration: 45 });
+  assert.equal(r.isAd, false);
+});
+
+test("dizi sitesi: 45 dk bölüm + 30 sn reklam → sadece reklam işaretlenir", () => {
+  const ad = scoreItem(item("https://cdn.site.com/a.m3u8", 30), PAGE);
+  const ep = scoreItem(item("https://cdn.site.com/b.m3u8", 2700), PAGE);
+  assert.equal(ad.isAd, true);
+  assert.equal(ep.isAd, false);
 });

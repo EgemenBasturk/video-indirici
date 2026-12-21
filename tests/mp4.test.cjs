@@ -30,15 +30,13 @@ low.m3u8
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="main"`;
   const api = setup(async url => new Response(url === base ? text :
     url.endsWith(".ts") ? "a" : "#EXTM3U\n#EXTINF:2,\na.ts"));
-  await assert.rejects(api.assemble("https://media.example/high.m3u8",
-    new AbortController().signal, async () => {}, [base]), /Ayrı ses kanallı yayın/);
   const meta = {};
   const {signal} = new AbortController();
   await api.previewSegment({url:base},meta,signal);
   assert.equal(meta.hasSeparateAudio,true);
   assert.equal(meta.variants[0].hasSeparateAudio,true);
   assert.ok(!meta.variants[1].hasSeparateAudio);
-  await assert.rejects(api.assemble(base,signal,async () => {}), /Ayrı ses kanallı yayın henüz desteklenmiyor/);
+  assert.equal(api.parsePlaylist(text,base).variants[0].audio.url,"https://media.example/audio.m3u8");
 });
 
 test("İlk parça dönüşmezse tüm TS baytları sıralı kalır", async () => {

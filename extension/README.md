@@ -1,4 +1,4 @@
-# Video İndirici v0.4
+# Video İndirici v0.5
 
 ## Chrome'a yükleme
 
@@ -21,7 +21,7 @@ Aynı sayfadan en fazla iki analiz çalışır. HLS indirme başlarken çalışa
 
 ## HLS indirme
 
-Chrome 116 veya üstünde HLS satırındaki **İndir** düğmesine bas. Ana listede kalite seçebilirsin. Varsayılan seçim en yüksek BANDWIDTH değerine sahip varyanttır. Çıktı **başlık.mp4** olarak kaydedilir. Eklenti aynı TS parçalarındaki H.264 görüntüyü ve AAC sesi yeniden kodlamadan MP4'e paketler. En fazla altı parça paralel indirilir ve liste sırasıyla işlenir. Ayrı bir ses listesi gerektiren kalite seçilirse indirme durur. Tek izli kaynaklar MP4 olarak kaydedilir ve hangi izin bulunduğu panelde belirtilir.
+Chrome 116 veya üstünde HLS satırındaki **İndir** düğmesine bas. Ana listede kalite seçebilirsin. Varsayılan seçim en yüksek BANDWIDTH değerine sahip varyanttır. Çıktı **başlık.mp4** olarak kaydedilir. Eklenti aynı TS parçalarındaki H.264 görüntüyü ve AAC sesi yeniden kodlamadan MP4'e paketler. En fazla altı parça paralel indirilir ve liste sırasıyla işlenir. Ayrı ses listesi varsa varsayılan ses seçilir ve aynı MP4 dosyasına eklenir. Tek izli kaynaklar MP4 olarak kaydedilir ve hangi izin bulunduğu panelde belirtilir.
 
 QuickTime ve Finder için `defrag.js`, mux.js çıktısını fragmansız MP4'e dönüştürür. Örnek tabloları dosyanın başında, ses ve görüntü verileri tek bir `mdat` kutusundadır. Büyük parçalar Blob dilimleriyle birleştirilir. Ağ zaman aşımı ilk yanıt için 30 saniyedir. Ardından her yeni veriyle sayaç sıfırlanır.
 
@@ -29,7 +29,7 @@ MP4 dönüşümü başarısız olursa eklenti **başlık.ts** dosyasını kayded
 
 Popup kapalıyken de indirme sürer. Tekrar açarak parça sayısını ve yüzdeyi görebilir, **İptal** ile durdurabilirsin. Aynı anda tek HLS işi çalışır. Eklenti, liste, parça ve anahtar sunucularına yaptığı isteklerde sayfa adresini (sorgu dahil) Referer, sayfa kökenini Origin olarak gönderir. Geçici kural iş sonunda kaldırılır.
 
-MPEG-TS ve standart AES-128 desteklenir. Girdi olarak fMP4, bayt aralıkları, SAMPLE-AES ve DRM desteklenmez. Ayrı ses izleri birleştirilmez. Canlı yayında yalnızca o an listedeki parçalar alınır.
+MPEG-TS ve standart AES-128 desteklenir. fMP4 başlangıç segmentleri ve bayt aralıkları desteklenir. SAMPLE-AES ve DRM kapsam dışıdır. Canlı yayında yalnızca o an listedeki parçalar alınır.
 
 ## Service worker logları
 

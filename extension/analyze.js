@@ -9,8 +9,8 @@ function mediaDuration(text) {
 }
 
 function variantList(variants, duration) {
-  return variants.map(({ url, bandwidth, resolution, codecs, hasSeparateAudio }) => ({
-    ...(hasSeparateAudio ? { hasSeparateAudio: true } : {}),
+  return variants.map(({ url, bandwidth, resolution, codecs, hasSeparateAudio, audio }) => ({
+    ...(hasSeparateAudio ? { hasSeparateAudio: true, audio:{name:audio.name,language:audio.language} } : {}),
     url, bandwidth, resolution,
     height: Number(resolution?.split(/x/i)[1]) || null, codecs,
     estSize: duration && bandwidth ? Math.round(bandwidth * duration / 8) : null
@@ -18,13 +18,13 @@ function variantList(variants, duration) {
 }
 
 // Her analiz kendi kuralıyla yalnızca o an gereken sunuculara erişir.
-async function readMedia(message, url, signal, playlist = false) {
+async function readMedia(message, url, signal, playlist = false, range = null) {
   signal.throwIfAborted();
   const result = await chrome.runtime.sendMessage({
     action: "analysisHosts", id: message.id, host: new URL(url).hostname
   });
   if (!result?.ok) throw Error(result?.error || "Analiz oturumu kapandı.");
-  return request(url, signal, playlist);
+  return request(url, signal, playlist, range);
 }
 
 async function previewSegment(message, meta, signal) {
@@ -33,6 +33,8 @@ async function previewSegment(message, meta, signal) {
   let parsed = parsePlaylist(list.data, list.base);
   if (parsed.variants.length) {
     meta.isMaster = true;
+    const audio = parsed.variants.find(v => v.audio)?.audio;
+    if (audio) meta.audio = {name:audio.name, language:audio.language};
     meta.hasSeparateAudio = parsed.variants.some(v => v.hasSeparateAudio);
     meta.variants = variantList(parsed.variants, null);
     // Küçük varyantın süresi diğer kaliteler için de yaklaşık aynıdır.
@@ -43,10 +45,16 @@ async function previewSegment(message, meta, signal) {
   }
   const segment = parsed.segments[Math.floor(parsed.segments.length / 2)];
   if (!segment) throw Error("Önizleme için parça bulunamadı.");
-  let { data } = await readMedia(message, segment.url, signal);
-  if (segment.key) {
-    const raw = await readMedia(message, segment.key.url, signal);
-    data = await decrypt(data, await importKey(raw.data), segment);
+  async function load(item) {
+    const {data} = await readMedia(message,item.url,signal,false,item.range);
+    if (!item.key) return data;
+    const raw = await readMedia(message,item.key.url,signal);
+    return decrypt(data,await importKey(raw.data),item);
+  }
+  const data = await load(segment);
+  if (segment.map) {
+    const init = new Uint8Array(await load(segment.map));
+    return {codec:muxjs.mp4.probe.tracks(init).map(t => t.codec).join(","), chunks:[init,new Uint8Array(data)]};
   }
   return stripFakeHeader(data);
 }
@@ -101,7 +109,7 @@ async function capture(message, meta, signal) {
     if (message.type === "hls") {
       const bytes = await previewSegment(message, meta, signal);
       signal.throwIfAborted();
-      const { codec, chunks } = transmux(bytes);
+      const { codec, chunks } = bytes.chunks ? bytes : transmux(bytes);
       const source = new MediaSource();
       objectUrl = URL.createObjectURL(source);
       video.src = objectUrl;

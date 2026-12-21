@@ -23,7 +23,7 @@ function compactFragment(bytes) {
 
 // Girdi, mux.js 6.3'ün init segmenti ve yukarıdaki fragman dizileridir.
 // Harici dosya veya saat kullanılmaz. Tek mdat içindeki her trun bir chunk olur.
-function defragMp4(init, fragments) {
+function defragMp4(init, fragments, additional = []) {
   const view = a => new DataView(a.buffer, a.byteOffset, a.byteLength);
   const children = a => mp4Boxes(a.subarray(8));
   const get = (boxes, name) => boxes.find(b => b.name === name)?.bytes;
@@ -67,26 +67,9 @@ function defragMp4(init, fragments) {
   const top = mp4Boxes(init);
   const ftyp = get(top, "ftyp");
   const movie = children(get(top, "moov"));
-  const mvhd = get(movie, "mvhd");
+  const mvhd = new Uint8Array(get(movie, "mvhd"));
   const scale = view(mvhd).getUint32(20);
-  const defaults = new Map();
-  for (const b of children(get(movie, "mvex"))) {
-    if (b.name === "trex") defaults.set(view(b.bytes).getUint32(12), view(b.bytes));
-  }
   const tracks = new Map();
-  for (const b of movie.filter(b => b.name === "trak")) {
-    const trak = children(b.bytes);
-    const tkhd = get(trak, "tkhd");
-    const mdia = children(get(trak, "mdia"));
-    const mdhd = get(mdia, "mdhd");
-    const minf = children(get(mdia, "minf"));
-    const stsd = get(children(get(minf, "stbl")), "stsd");
-    tracks.set(view(tkhd).getUint32(20), {
-      tkhd, mdhd, mdia, minf, stsd, scale: view(mdhd).getUint32(20),
-      sizes: [], times: [], offsets: [], sync: [], chunks: [], mapping: [], duration: 0, firstPts: Infinity, lastPts: -Infinity
-    });
-  }
-
   // stts ve ctts aynı değerdeki ardışık örnekleri tek satırda saklar.
   function countRun(rows, n) {
     if (rows.at(-1) === n) rows[rows.length - 2]++;
@@ -94,81 +77,128 @@ function defragMp4(init, fragments) {
   }
   const payload = [];
   let length = 0;
-  for (const boxes of fragments) {
-    for (const moof of boxes.filter(b => b.name === "moof")) {
-      let previousEnd;
-      for (const traf of children(moof.bytes).filter(b => b.name === "traf")) {
-        const fields = children(traf.bytes);
-        const head = view(get(fields, "tfhd"));
-        const id = head.getUint32(12);
-        const t = tracks.get(id);
-        const trex = defaults.get(id);
-        const flags = head.getUint32(8) & 0xffffff;
-        let pos = 16;
-        let base = flags & 0x20000 ? moof.at : (previousEnd ?? moof.at);
-        if (flags & 1) {
-          base = Number(head.getBigUint64(pos));
-          pos += 8;
-        }
-        // Örnek alanları önce trun, sonra tfhd, en son trex'ten gelir.
-        const field = (bit, offset) => {
-          if (!(flags & bit)) return trex.getUint32(offset);
-          pos += 4;
-          return head.getUint32(pos - 4);
-        };
-        const desc = field(2, 16);
-        const duration = field(8, 20);
-        const size = field(16, 24);
-        const sampleFlags = field(32, 28);
-        if (t.start == null) {
-          const tfdt = get(fields, "tfdt");
-          t.start = !tfdt ? 0 : tfdt[8] ? Number(view(tfdt).getBigUint64(12)) : view(tfdt).getUint32(12);
-        }
-        let cursor = base;
-        for (const trun of fields.filter(b => b.name === "trun")) {
-          const run = view(trun.bytes);
-          const f = run.getUint32(8) & 0xffffff;
-          const count = run.getUint32(12);
-          let p = 16;
-          const read = () => { p += 4; return run.getUint32(p - 4); };
-          if (f & 1) cursor = base + (read() | 0);
-          const first = f & 4 ? read() : sampleFlags;
-          let bytes = 0;
-          for (let i = 0; i < count; i++) {
-            const dt = f & 256 ? read() : duration;
-            const n = f & 512 ? read() : size;
-            const properties = f & 1024 ? read() : i ? sampleFlags : first;
-            const cts = f & 2048 ? read() : 0;
-            if (!n || !dt) throw Error("Eksik MP4 örneği.");
-            bytes += n;
-            const offset = trun.bytes[8] === 1 ? cts | 0 : cts;
-            t.firstPts = Math.min(t.firstPts, t.duration + offset);
-            t.lastPts = Math.max(t.lastPts, t.duration + offset + dt);
-            t.duration += dt;
-            t.sizes.push(n);
-            if (!(properties & 0x10000)) t.sync.push(t.sizes.length);
-            countRun(t.times, dt);
-            countRun(t.offsets, offset);
+  for (const source of [{ init, fragments }, ...additional]) {
+    const movie = children(get(mp4Boxes(source.init), "moov"));
+    const defaults = new Map();
+    for (const b of children(get(movie, "mvex"))) {
+      if (b.name === "trex") defaults.set(view(b.bytes).getUint32(12), view(b.bytes));
+    }
+    const localTracks = new Map();
+    for (const b of movie.filter(b => b.name === "trak")) {
+      const trak = children(b.bytes);
+      const tkhd = get(trak, "tkhd");
+      const mdia = children(get(trak, "mdia"));
+      const mdhd = get(mdia, "mdhd");
+      const minf = children(get(mdia, "minf"));
+      const stsd = get(children(get(minf, "stbl")), "stsd");
+      const originalId = view(tkhd).getUint32(20);
+      const header = new Uint8Array(tkhd);
+      const id = tracks.has(originalId) ? Math.max(...tracks.keys()) + 1 : originalId;
+      view(header).setUint32(20, id);
+      // fMP4 init içindeki edit, B-karelerinin kodlama gecikmesini
+      // medya zamanından çıkarır. Ayrı listeler ortak HLS başlangıcına hizalanır.
+      let shift = 0;
+      const edts = get(trak, "edts");
+      if (edts) {
+        const elst = get(children(edts), "elst");
+        if (elst) {
+          const edit = view(elst);
+          const wide = elst[8] === 1;
+          const movieScale = view(get(movie, "mvhd")).getUint32(20);
+          const trackScale = view(mdhd).getUint32(20);
+          for (let n=0; n<edit.getUint32(12); n++) {
+            const at=16+n*(wide ? 20 : 12);
+            const duration=wide ? Number(edit.getBigUint64(at)) : edit.getUint32(at);
+            const time=wide ? Number(edit.getBigInt64(at+8)) : edit.getInt32(at+4);
+            if (time >= 0) { shift -= time; break; }
+            if (!additional.length) shift += Math.round(duration*trackScale/movieScale);
           }
-          if (!count) continue;
-          const source = boxes.find(b => b.blob && b.at <= cursor && cursor + bytes <= b.at + b.blob.size);
-          if (!source) throw Error("MP4 örnekleri veri sınırını aşıyor.");
-          payload.push(source.blob.slice(cursor - source.at, cursor - source.at + bytes));
-          t.chunks.push(length);
-          if (t.mapping.at(-2) !== count || t.mapping.at(-1) !== desc) {
-            t.mapping.push(t.chunks.length, count, desc);
-          }
-          length += bytes;
-          cursor += bytes;
         }
-        previousEnd = cursor;
+      }
+      tracks.set(id, {
+        shift, tkhd: header, mdhd, mdia, minf, stsd, scale: view(mdhd).getUint32(20),
+        sizes: [], times: [], offsets: [], sync: [], chunks: [], mapping: [], duration: 0, firstPts: Infinity, lastPts: -Infinity
+      });
+      localTracks.set(originalId, tracks.get(id));
+    }
+
+    for (const boxes of source.fragments) {
+      for (const moof of boxes.filter(b => b.name === "moof")) {
+        let previousEnd;
+        for (const traf of children(moof.bytes).filter(b => b.name === "traf")) {
+          const fields = children(traf.bytes);
+          const head = view(get(fields, "tfhd"));
+          const id = head.getUint32(12);
+          const t = localTracks.get(id);
+          const trex = defaults.get(id);
+          const flags = head.getUint32(8) & 0xffffff;
+          let pos = 16;
+          let base = flags & 0x20000 ? moof.at : (previousEnd ?? moof.at);
+          if (flags & 1) {
+            base = Number(head.getBigUint64(pos));
+            pos += 8;
+          }
+          // Örnek alanları önce trun, sonra tfhd, en son trex'ten gelir.
+          const field = (bit, offset) => {
+            if (!(flags & bit)) return trex.getUint32(offset);
+            pos += 4;
+            return head.getUint32(pos - 4);
+          };
+          const desc = field(2, 16);
+          const duration = field(8, 20);
+          const size = field(16, 24);
+          const sampleFlags = field(32, 28);
+          if (t.start == null) {
+            const tfdt = get(fields, "tfdt");
+            t.start = !tfdt ? 0 : tfdt[8] ? Number(view(tfdt).getBigUint64(12)) : view(tfdt).getUint32(12);
+          }
+          let cursor = base;
+          for (const trun of fields.filter(b => b.name === "trun")) {
+            const run = view(trun.bytes);
+            const f = run.getUint32(8) & 0xffffff;
+            const count = run.getUint32(12);
+            let p = 16;
+            const read = () => { p += 4; return run.getUint32(p - 4); };
+            if (f & 1) cursor = base + (read() | 0);
+            const first = f & 4 ? read() : sampleFlags;
+            let bytes = 0;
+            for (let i = 0; i < count; i++) {
+              const dt = f & 256 ? read() : duration;
+              const n = f & 512 ? read() : size;
+              const properties = f & 1024 ? read() : i ? sampleFlags : first;
+              const cts = f & 2048 ? read() : 0;
+              if (!n || !dt) throw Error("Eksik MP4 örneği.");
+              bytes += n;
+              const offset = trun.bytes[8] === 1 ? cts | 0 : cts;
+              t.firstPts = Math.min(t.firstPts, t.duration + offset);
+              t.lastPts = Math.max(t.lastPts, t.duration + offset + dt);
+              t.duration += dt;
+              t.sizes.push(n);
+              if (!(properties & 0x10000)) t.sync.push(t.sizes.length);
+              countRun(t.times, dt);
+              countRun(t.offsets, offset);
+            }
+            if (!count) continue;
+            const source = boxes.find(b => b.blob && b.at <= cursor && cursor + bytes <= b.at + b.blob.size);
+            if (!source) throw Error("MP4 örnekleri veri sınırını aşıyor.");
+            payload.push(source.blob.slice(cursor - source.at, cursor - source.at + bytes));
+            t.chunks.push(length);
+            if (t.mapping.at(-2) !== count || t.mapping.at(-1) !== desc) {
+              t.mapping.push(t.chunks.length, count, desc);
+            }
+            length += bytes;
+            cursor += bytes;
+          }
+          previousEnd = cursor;
+        }
       }
     }
-  }
 
+  }
+  view(mvhd).setUint32(mvhd.length - 4, Math.max(...tracks.keys()) + 1);
   const table = (name, rows, width, version = 0) =>
     box(name, words([version << 24, rows.length / width]), words(rows));
-  const origin = Math.min(...Array.from(tracks.values(), t => (t.start + t.firstPts) / t.scale));
+  const origin = Math.min(...Array.from(tracks.values(), t => (t.start + t.shift + t.firstPts) / t.scale));
   let movieDuration = 0;
   for (const t of tracks.values()) {
     if (!t.duration) throw Error("MP4 izi boş.");
@@ -176,7 +206,7 @@ function defragMp4(init, fragments) {
     // kaybetmemek için geç başlayan izin önüne boş bir edit ekliyoruz.
     // B kareleri yüzünden ilk sunum zamanı ilk çözme zamanından farklıdır.
     // Edit sıfırdan başlarsa QuickTime son kareleri izin dışında bırakır.
-    t.delay = Math.round(((t.start + t.firstPts) / t.scale - origin) * scale);
+    t.delay = Math.round(((t.start + t.shift + t.firstPts) / t.scale - origin) * scale);
     t.span = Math.round((t.lastPts - t.firstPts) * scale / t.scale);
     movieDuration = Math.max(movieDuration, t.delay + t.span);
   }

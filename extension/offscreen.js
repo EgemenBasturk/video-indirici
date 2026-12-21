@@ -20,13 +20,29 @@ function parsePlaylist(text, base) {
   const lines = text.trim().split(/\r?\n/).map(line => line.trim());
   if (lines.shift() !== "#EXTM3U") throw Error("Geçerli bir M3U8 listesi bulunamadı.");
   const variants = [], segments = [];
-  const audioGroups = new Set();
+  const audioGroups = new Map();
+  let map = null, rangeText = null;
+  function range(text, url, previous) {
+    if (!text) return null;
+    const match = /^(\d+)(?:@(\d+))?$/.exec(text);
+    if (!match) throw Error("Geçersiz bayt aralığı.");
+    const start = match[2] !== undefined ? Number(match[2]) :
+      previous?.url === url && previous.range ? previous.range.end + 1 : NaN;
+    const end = start + Number(match[1]) - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) throw Error("Geçersiz bayt konumu.");
+    return {start, end};
+  }
   let variant, key = null, sequence = 0n;
   for (const line of lines) {
     if (!line) continue;
     if (line.startsWith("#EXT-X-MEDIA:")) {
       const fields = attributes(line);
-      if (fields.TYPE === "AUDIO" && fields.URI && fields["GROUP-ID"]) audioGroups.add(fields["GROUP-ID"]);
+      if (fields.TYPE === "AUDIO" && fields.URI && fields["GROUP-ID"]) {
+        const group = fields["GROUP-ID"];
+        if (!audioGroups.has(group) || fields.DEFAULT === "YES") {
+          audioGroups.set(group,{ url:resolveUrl(fields.URI,base), name:fields.NAME, language:fields.LANGUAGE ?? null });
+        }
+      }
     } else if (line.startsWith("#EXT-X-STREAM-INF:")) {
       const fields = attributes(line);
       variant = { audioGroup: fields.AUDIO, bandwidth: Number(fields.BANDWIDTH) || 0, resolution: fields.RESOLUTION ?? null, codecs: fields.CODECS ?? null };
@@ -44,24 +60,31 @@ function parsePlaylist(text, base) {
         key = fields.METHOD === "NONE" ? null : { url: resolveUrl(fields.URI, base), iv: fields.IV };
       }
     } else if (line.startsWith("#EXT-X-MAP:")) {
-      throw Error("EXT-X-MAP / fMP4 desteklenmiyor.");
+      const fields = attributes(line);
+      const url = resolveUrl(fields.URI, base);
+      if (key && !key.iv) throw Error("Şifreli MAP için IV gerekli.");
+      map = { url, range: range(fields.BYTERANGE, url, map), key };
     } else if (line.startsWith("#EXT-X-BYTERANGE:")) {
-      throw Error("Bayt aralıklı yayın desteklenmiyor.");
+      rangeText = line.split(":")[1];
     } else if (!line.startsWith("#")) {
       const url = resolveUrl(line, base);
       if (variant) {
         variants.push({ ...variant, url });
         variant = null;
       } else {
-        if (/\.(m4s|mp4|cmfv|cmfa)$/i.test(new URL(url).pathname)) {
+        if (!map && /\.(m4s|mp4|cmfv|cmfa)$/i.test(new URL(url).pathname)) {
           throw Error("fMP4 desteklenmiyor.");
         }
-        segments.push({ url, key, sequence: sequence++ });
+        segments.push({ url, key, map, range:range(rangeText,url,segments.at(-1)), sequence: sequence++ });
+        rangeText = null;
       }
     }
   }
   // Ses grubu tanımı varyant satırından sonra da gelebilir.
-  for (const v of variants) v.hasSeparateAudio = audioGroups.has(v.audioGroup);
+  for (const v of variants) {
+    v.audio = audioGroups.get(v.audioGroup);
+    v.hasSeparateAudio = Boolean(v.audio);
+  }
   return { variants, segments };
 }
 
@@ -99,7 +122,7 @@ function stripFakeHeader(buffer) {
 }
 
 // Zaman aşımı yalnızca o denemeyi keser. Kullanıcı iptali bütün havuzu keser.
-async function request(url, signal, playlist = false) {
+async function request(url, signal, playlist = false, range = null) {
   for (let attempt = 1; attempt <= 3; attempt++) {
     signal.throwIfAborted();
     const controller = new AbortController();
@@ -110,7 +133,7 @@ async function request(url, signal, playlist = false) {
     }
     reset();
     try {
-      const response = await fetch(url, { signal: AbortSignal.any([signal, controller.signal]) });
+      const response = await fetch(url, { headers:range ? {Range:"bytes="+range.start+"-"+range.end} : {}, signal: AbortSignal.any([signal, controller.signal]) });
       if (!response.ok) throw Error("HTTP " + response.status);
       if (!response.body) throw Error("Boş yanıt");
       // Başlıklardan sonra toplam süreyi değil baytlar arasındaki beklemeyi ölç.
@@ -134,7 +157,13 @@ async function request(url, signal, playlist = false) {
         bytes.set(part, at);
         at += part.length;
       }
-      const data = playlist ? new TextDecoder().decode(bytes) : bytes.buffer;
+      let body = bytes;
+      if (range) {
+        if (response.status === 200) body = bytes.slice(range.start, range.end + 1);
+        else if (!response.headers.get("content-range")?.startsWith("bytes " + range.start + "-" + range.end + "/")) throw Error("Yanlış Range yanıtı.");
+        if (body.length !== range.end-range.start+1) throw Error("Eksik Range yanıtı.");
+      }
+      const data = playlist ? new TextDecoder().decode(body) : body.buffer;
       return { data, base: response.url || url };
     } catch (error) {
       controller.abort();
@@ -148,7 +177,7 @@ async function request(url, signal, playlist = false) {
 }
 
 async function assemble(url, signal, send, candidates = [], reportTrack = () => {}) {
-  let segments;
+  let segments, audio;
   // Her yeni sunucu için başlık kuralı hazır olmadan fetch başlatma.
   const prepare = urls => send("hosts", { hosts: [...new Set(urls.map(u => new URL(u).hostname))] });
   // Ana listenin analizi yetişmediyse doğrudan seçilen kalite URL'si
@@ -159,7 +188,7 @@ async function assemble(url, signal, send, candidates = [], reportTrack = () => 
     if (!data.includes("#EXT-X-STREAM-INF:")) continue;
     const options = parsePlaylist(data, base).variants;
     const selected = options.find(v => v.url === url);
-    if (selected?.hasSeparateAudio) throw Error("Ayrı ses kanallı yayın henüz desteklenmiyor");
+    if (selected) audio = selected.audio;
     if (selected) break;
   }
   const visited = new Set();
@@ -174,8 +203,17 @@ async function assemble(url, signal, send, candidates = [], reportTrack = () => 
       break;
     }
     const chosen = parsed.variants.sort((a, b) => b.bandwidth - a.bandwidth)[0];
-    if (chosen.hasSeparateAudio) throw Error("Ayrı ses kanallı yayın henüz desteklenmiyor");
+    audio = chosen.audio || audio;
     url = chosen.url;
+  }
+  if (audio || segments.some(s => s.map)) {
+    const lists = [segments];
+    if (audio) {
+      await prepare([audio.url]);
+      const list = await request(audio.url,signal,true);
+      lists.push(parsePlaylist(list.data,list.base).segments);
+    }
+    return assembleTracks(lists, signal, prepare, send);
   }
   if (!segments.length) throw Error("Listede parça bulunamadı.");
   await prepare(segments.flatMap(s => s.key ? [s.url, s.key.url] : [s.url]));
@@ -195,7 +233,7 @@ async function assemble(url, signal, send, candidates = [], reportTrack = () => 
       }
       key = await keys.get(address);
     }
-    const { data } = await request(segment.url, signal);
+    const { data } = await request(segment.url, signal, false, segment.range);
     const bytes = stripFakeHeader(key ? await decrypt(data, key, segment) : data);
     const prefix = new Uint8Array(bytes, 0, Math.min(8, bytes.byteLength));
     if (["ftyp", "styp", "moof", "sidx"].includes(String.fromCharCode(...prefix.slice(4)))) {
@@ -240,6 +278,43 @@ async function assemble(url, signal, send, candidates = [], reportTrack = () => 
 
 // Yalnızca küçük fragman başlıkları ve Blob dilimleri saklanır.
 // Zaman çizelgesini defragMp4 her izin gerçek örnek sürelerinden kurar.
+async function assembleTracks(lists, signal, prepare, send) {
+  const total = lists.reduce((n,list) => n + list.length,0);
+  let done = 0;
+  const sources = [];
+  const keys = new Map();
+  async function read(item) {
+    const {data} = await request(item.url, signal, false, item.range);
+    if (!item.key) return data;
+    if (!keys.has(item.key.url)) keys.set(item.key.url, request(item.key.url, signal)
+      .then(r => importKey(r.data)).catch(error => { keys.delete(item.key.url); throw error; }));
+    return decrypt(data, await keys.get(item.key.url), item);
+  }
+  await send("progress",{done,total});
+  for (const list of lists) {
+    if (!list.length) throw Error("Boş medya listesi.");
+    await prepare(list.flatMap(s => [s.url,s.key?.url,s.map?.url,s.map?.key?.url].filter(Boolean)));
+    const map = list[0].map;
+    const writer = map ? null : createMp4Writer(muxjs.mp4);
+    try {
+      const source = map ? {init:new Uint8Array(await read(map)), fragments:[]} : null;
+      for (let i=0; i<list.length; i+=6) {
+        const batch = list.slice(i,i+6);
+        for (const s of batch) {
+          if (JSON.stringify(s.map) !== JSON.stringify(map)) throw Error("Yayın içinde init segmenti değişti.");
+        }
+        for (const data of await Promise.all(batch.map(read))) {
+          if (source) source.fragments.push(compactFragment(new Uint8Array(data)));
+          else writer.append(stripFakeHeader(data));
+          await send("progress",{done:++done,total});
+        }
+      }
+      sources.push(source || writer.source());
+    } finally { writer?.dispose(); }
+  }
+  return defragMp4(sources[0].init,sources[0].fragments,sources.slice(1));
+}
+
 function createMp4Writer(mp4) {
   const mux = new mp4.Transmuxer({ remux: true, keepOriginalTimestamps: false });
   const fragments = [];
@@ -262,6 +337,7 @@ function createMp4Writer(mp4) {
       mux.flush();
       if (fragments.length === before) throw Error("MP4 parçası üretilemedi.");
     },
+    source: () => ({init, fragments:fragments.slice()}),
     singleTrack: () => singleTrack,
     blob: () => defragMp4(init, fragments),
     dispose() { mux.dispose(); fragments.length = 0; }

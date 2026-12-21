@@ -86,9 +86,6 @@ test("Sonradan gelen master gruplar ve listede olmayan varyant indirilebilir", a
   const child = {url,meta:{isMaster:false}};
   api.groupVariants([child,item]);
   assert.equal(child.meta.parent, root);
-  item.meta.variants[0].hasSeparateAudio = true;
-  await assert.rejects(api.startJob({url,tabId:1}), /Ayrı ses kanallı yayın/);
-  item.meta.variants[0].hasSeparateAudio = false;
   await api.startJob({url,tabId:1});
   assert.equal(sent[0].url,url);
   assert.equal(store.hls.pageUrl,item.pageUrl);

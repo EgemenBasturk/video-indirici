@@ -36,8 +36,8 @@ third.ts`, base);
 });
 
 test("Desteklenmeyen listeler reddedilir", () => {
-  for (const tag of ['MAP:URI="init.mp4"', 'KEY:METHOD=SAMPLE-AES',
-    'SESSION-KEY:METHOD=AES-128,KEYFORMAT="com.widevine"', 'BYTERANGE:100']) {
+  for (const tag of ['KEY:METHOD=SAMPLE-AES',
+    'SESSION-KEY:METHOD=AES-128,KEYFORMAT="com.widevine"']) {
     assert.throws(() => parsePlaylist("#EXTM3U\n#EXT-X-" + tag + "\na.ts", base), /desteklenmiyor/);
   }
 });

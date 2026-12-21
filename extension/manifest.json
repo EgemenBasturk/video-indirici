@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video İndirici",
-  "version": "0.4",
+  "version": "0.5",
   "minimum_chrome_version": "116",
   "description": "Sekmedeki video bağlantılarını bulur ve MP4, WebM ve HLS dosyalarını indirir.",
   "permissions": [

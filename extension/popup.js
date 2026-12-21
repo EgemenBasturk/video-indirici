@@ -1,3 +1,8 @@
+function unsupported(url) {
+  try { return /(^|\.)(youtube\.com|youtu\.be|googlevideo\.com)$/i.test(new URL(url).hostname.replace(/\.$/,"")); }
+  catch { return false; }
+}
+
 // Popup: sekmede bulunan videoları kart olarak gösterir.
 // Kural: sayfadan gelen hiçbir değer (başlık, URL, hata metni) HTML olarak
 // yorumlanmaz. Tüm metinler textContent / value / title ile yazılır.
@@ -359,10 +364,13 @@ function render() {
   // Bir master'ın varyantı olan kayıtlar master kartında seçenek olarak var.
   // Master listede yoksa (ör. silinmiş) varyantı yine de göster.
   const urls = new Set(items.map(i => i.url));
-  const visible = items
+  const listed = items
     .filter(i => i && typeof i.url === "string")
-    .filter(i => !(i.meta?.parent && urls.has(i.meta.parent)))
-    .map((item, index) => ({ item, index, ad: scoreItem(item) }));
+    .filter(i => !(i.meta?.parent && urls.has(i.meta.parent)));
+  // Reklam puanı her videoyu sayfadaki en uzun videoyla karşılaştırır.
+  const durations = listed.map(i => i.meta?.duration).filter(d => Number.isFinite(d) && d > 0);
+  const context = { longestDuration: durations.length ? Math.max(...durations) : null };
+  const visible = listed.map((item, index) => ({ item, index, ad: scoreItem(item, context) }));
 
   // Sıra: ana içerik (uzundan kısaya) → süresi bilinmeyenler → reklamlar
   // (olasılığı en yüksek olan en altta).
@@ -408,6 +416,10 @@ async function init() {
   buildShell();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
+  if (unsupported(tab.url)) {
+    ui.empty.textContent = "Bu sitede desteklenmiyor";
+    return;
+  }
   tabId = tab.id;
   const key = "videos:" + tabId;
   const [initial, prefs] = await Promise.all([
