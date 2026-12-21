@@ -171,7 +171,7 @@ function buildShell() {
   ui.hideAds = el("input");
   ui.hideAds.type = "checkbox";
   toggle.append(ui.hideAds, el("span", "track"), el("span", null, msg("hideAds")));
-  header.append(logo, el("h1", null, msg("appName")), ui.count, toggle);
+  header.append(logo, el("h1", null, msg("brandName")), ui.count, toggle);
 
   // Mevcut ilerleme/iptal paneli (kimlikler eskisiyle aynı).
   ui.job = el("section", "job");

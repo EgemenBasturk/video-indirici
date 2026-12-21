@@ -1,4 +1,4 @@
-# Video İndirici
+# Yakala – Video İndirici (HLS & MP4)
 
 Açık sekmede oynatılan videoları kendiliğinden bulan ve tek tıkla
 bilgisayarınıza kaydeden bir Chrome eklentisi. HLS akışlarını kalite seçerek
@@ -72,7 +72,7 @@ izin gerekçeleri: [store/LISTING.md](store/LISTING.md).
 
 ## English
 
-**Video İndirici (Video Downloader)** is a Chrome extension that detects the
+**Yakala (Video Downloader)** is a Chrome extension that detects the
 videos playing in the current tab and saves them in one click. It downloads
 HLS, MP4 and WebM, lets you pick the quality, and joins HLS streams (including
 a separate audio playlist) into a single MP4 without re-encoding.

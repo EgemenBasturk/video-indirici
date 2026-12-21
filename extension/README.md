@@ -1,4 +1,4 @@
-# Video İndirici v0.5
+# Yakala – Video İndirici v1.0.0
 
 ## Chrome'a yükleme
 
@@ -33,7 +33,7 @@ MPEG-TS ve standart AES-128 desteklenir. fMP4 başlangıç segmentleri ve bayt a
 
 ## Service worker logları
 
-1. `chrome://extensions` sayfasında **Video İndirici** kartını bul.
+1. `chrome://extensions` sayfasında **Video İndirici – Yakala** kartını bul.
 2. **Görünümleri incele** bölümündeki **service worker** bağlantısına tıkla.
 3. Açılan DevTools penceresinde **Console** sekmesini seç. Video sayfasını yenileyip oynatırken **Video bulundu** kayıtlarını izle. Her yeni adres için sekme kimliği, tür ve sayı görünür.
 4. Kodu değiştirince eklenti kartındaki yenile düğmesine bas ve video sayfasını da yenile.

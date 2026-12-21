@@ -1,6 +1,6 @@
 {
   "appName": {
-    "message": "Video Downloader - HLS & MP4"
+    "message": "Video Downloader – Yakala (HLS & MP4)"
   },
   "appDescription": {
     "message": "Finds videos on web pages. Saves HLS streams as MP4 with quality choice, and MP4/WebM files directly."
@@ -322,5 +322,13 @@
   },
   "offscreenReason": {
     "message": "Generate video previews and combine HLS segments for download."
+  },
+  "brandName": {
+    "message": "Yakala",
+    "description": "Kısa marka adı: popup başlığı ve short_name"
+  },
+  "actionTitle": {
+    "message": "Yakala – Video Downloader",
+    "description": "Araç çubuğu ikonunun ipucu"
   }
 }

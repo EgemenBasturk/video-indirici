@@ -10,6 +10,13 @@ http/https sayfalarında içerik betikleri çalışır.
 
 ---
 
+## 0. İsim (manifest'ten otomatik gelir)
+
+| Dil | İsim | Popup başlığı |
+|---|---|---|
+| TR | Video İndirici – Yakala (HLS & MP4) | Yakala |
+| EN | Video Downloader – Yakala (HLS & MP4) | Yakala |
+
 ## 1. Kısa açıklama (en fazla 132 karakter)
 
 **TR** (118 karakter)
@@ -23,7 +30,7 @@ http/https sayfalarında içerik betikleri çalışır.
 ### TR
 
 ```
-Video İndirici, açık olan sekmede oynatılan videoları kendiliğinden bulur ve tek tıkla bilgisayarınıza kaydeder.
+Yakala, açık olan sekmede oynatılan videoları kendiliğinden bulur ve tek tıkla bilgisayarınıza kaydeder.
 
 ÖZELLİKLER
 • Otomatik tespit: Videoyu oynatmanız yeterli. Eklenti, sayfanın yüklediği video adreslerini ve akış listelerini tanır; uzantısı gizlenmiş listeleri içeriğinden ayırt eder.
@@ -49,7 +56,7 @@ Yalnızca indirme hakkınız olan içerikleri indirin: kendi videolarınız, aç
 ### EN
 
 ```
-Video Downloader detects the videos playing in the current tab and saves them to your computer in one click.
+Yakala detects the videos playing in the current tab and saves them to your computer in one click.
 
 FEATURES
 • Automatic detection: Just play the video. The extension recognizes the video addresses and stream playlists the page loads, and identifies playlists by their content even when the file extension is hidden.

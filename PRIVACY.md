@@ -1,8 +1,8 @@
-# Gizlilik Politikası — Video İndirici
+# Gizlilik Politikası — Yakala (Video İndirici)
 
 Son güncelleme: 21 Aralık 2026
 
-**Özet:** Video İndirici hiçbir kişisel veya kullanıcı verisi toplamaz, hiçbir
+**Özet:** Yakala hiçbir kişisel veya kullanıcı verisi toplamaz, hiçbir
 sunucuya göndermez ve üçüncü taraflarla paylaşmaz. Tüm işlem cihazınızda,
 tarayıcınızın içinde yapılır.
 
@@ -44,11 +44,11 @@ https://github.com/EgemenBasturk/video-indirici/issues
 
 ---
 
-# Privacy Policy — Video Downloader (Video İndirici)
+# Privacy Policy — Yakala (Video Downloader)
 
 Last updated: December 21, 2026
 
-**Summary:** Video Downloader does not collect any personal or user data, does
+**Summary:** Yakala does not collect any personal or user data, does
 not send data to any server and does not share data with third parties. All
 processing happens on your device, inside your browser.
 

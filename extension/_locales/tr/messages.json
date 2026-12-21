@@ -1,6 +1,6 @@
 {
   "appName": {
-    "message": "Video İndirici"
+    "message": "Video İndirici – Yakala (HLS & MP4)"
   },
   "appDescription": {
     "message": "Web sayfalarındaki videoları bulur; HLS akışlarını kalite seçerek MP4 olarak, MP4 ve WebM dosyalarını doğrudan kaydeder."
@@ -322,5 +322,13 @@
   },
   "offscreenReason": {
     "message": "Video önizlemesi oluşturmak ve HLS parçalarını Blob olarak birleştirmek."
+  },
+  "brandName": {
+    "message": "Yakala",
+    "description": "Kısa marka adı: popup başlığı ve short_name"
+  },
+  "actionTitle": {
+    "message": "Yakala – Video İndirici",
+    "description": "Araç çubuğu ikonunun ipucu"
   }
 }
