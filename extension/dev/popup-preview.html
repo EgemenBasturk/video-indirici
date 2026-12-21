@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
-  Popup'ı sahte verilerle denemek için. Dosyayı tarayıcıda doğrudan aç
-  (file://…/extension/dev/popup-preview.html). Eklenti olarak açma: satır içi
+  Popup'ı sahte verilerle denemek için. extension klasörünü yerel HTTP sunucusunda aç
+  (dev/popup-preview.html). Eklenti olarak açma: satır içi
   <script> MV3 CSP'sine takılır. Gerçek popup.js / adscore.js / popup.css aynen
   yüklenir; sadece chrome.* API'leri aşağıdaki küçük taklitle değiştirilir.
 -->
@@ -18,7 +18,12 @@
     #devlog { position: fixed; left: 8px; bottom: 8px; width: 300px; max-height: 40vh; overflow: auto; font: 11px/1.4 ui-monospace, monospace; color: #8b95a7; white-space: pre-wrap; }
   </style>
   <script>
-  (() => {
+  (async () => {
+    // file:// adreslerinde fetch çalışmaz; eşzamanlı XHR çalışır (--allow-file-access-from-files ile).
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", "_locales/tr/messages.json", false);
+    xhr.send();
+    const messages = JSON.parse(xhr.responseText);
     // ── Sahte önizleme resmi (canvas ile) ──
     function fakeThumb(hue, label) {
       const c = document.createElement("canvas");
@@ -103,6 +108,13 @@
     let timer;
 
     window.chrome = {
+      i18n: {getMessage(key, values = []) {
+        if (key === "@@ui_locale") return "tr";
+        const entry = messages[key];
+        if (!Array.isArray(values)) values = [values];
+        return entry?.message.replace(/\$(\w+)\$/g, (_, name) =>
+          values[Number(entry.placeholders[name].content.slice(1))-1] ?? "") ?? "";
+      }},
       tabs: { query: async () => [{ id: 1, url: "https://dizi.example/izle/5", title: "Dizi" }] },
       storage: {
         session: { get: async k => structuredClone(pick(session, k)), onChanged: { addListener: fn => listeners.push(fn) } },
@@ -155,10 +167,18 @@
       document.querySelector(".card .download").click();
       document.querySelector(".switch input").click();
     }, 500);
+    for (const src of ["adscore.js","popup.js"]) {
+      const script = document.createElement("script");
+      script.src = src;
+      await new Promise((resolve,reject) => {
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.append(script);
+      });
+    }
   })();
   </script>
-  <script defer src="adscore.js"></script>
-  <script defer src="popup.js"></script>
+
 </head>
 <body></body>
 </html>

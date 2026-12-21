@@ -1,0 +1,326 @@
+{
+  "appName": {
+    "message": "Video İndirici"
+  },
+  "appDescription": {
+    "message": "Web sayfalarındaki videoları bulur; HLS akışlarını kalite seçerek MP4 olarak, MP4 ve WebM dosyalarını doğrudan kaydeder."
+  },
+  "hideAdsHint": {
+    "message": "Muhtemelen reklam olan videoları listeden gizle"
+  },
+  "hideAds": {
+    "message": "Reklamları gizle"
+  },
+  "cancel": {
+    "message": "İptal"
+  },
+  "hlsDownload": {
+    "message": "HLS indirme"
+  },
+  "empty": {
+    "message": "Henüz video bulunamadı. Videoyu oynatmayı veya sayfayı yenilemeyi deneyin."
+  },
+  "failed": {
+    "message": "İşlem başarısız."
+  },
+  "unavailable": {
+    "message": "İndirme hizmetine ulaşılamadı."
+  },
+  "started": {
+    "message": "İndirme başlatıldı."
+  },
+  "startFailed": {
+    "message": "İndirme başlatılamadı. Bağlantıyı kontrol edin."
+  },
+  "copied": {
+    "message": "URL kopyalandı."
+  },
+  "copyFailed": {
+    "message": "URL kopyalanamadı."
+  },
+  "reading": {
+    "message": "Liste okunuyor…"
+  },
+  "retryTS": {
+    "message": "TS için yeniden indiriliyor · "
+  },
+  "saving": {
+    "message": " · Kaydediliyor…"
+  },
+  "download": {
+    "message": "İndir"
+  },
+  "busy": {
+    "message": "Önce devam eden HLS indirmesini bitirin."
+  },
+  "unknownType": {
+    "message": "Tür belirsiz"
+  },
+  "dashSoon": {
+    "message": "DASH yakında"
+  },
+  "noPreview": {
+    "message": "Önizleme alınamadı"
+  },
+  "likelyAd": {
+    "message": "Muhtemelen reklam"
+  },
+  "copyUrl": {
+    "message": "URL kopyala"
+  },
+  "editName": {
+    "message": "Dosya adını düzenle"
+  },
+  "quality": {
+    "message": "Kalite"
+  },
+  "downloadSource": {
+    "message": "Bu kaynağı indir"
+  },
+  "sizeUnknown": {
+    "message": "Boyut bilinmiyor"
+  },
+  "analyzing": {
+    "message": "Analiz ediliyor…"
+  },
+  "hideSources": {
+    "message": "Diğer kaynakları gizle"
+  },
+  "showSources": {
+    "message": "Aynı videonun diğer kaynaklarını göster"
+  },
+  "unsupportedSite": {
+    "message": "Bu sitede desteklenmiyor"
+  },
+  "listFailed": {
+    "message": "Sekmenin video listesi okunamadı."
+  },
+  "progressCount": {
+    "message": "$value1$/$value2$ parça · %$value3$",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      },
+      "value2": {
+        "content": "$2"
+      },
+      "value3": {
+        "content": "$3"
+      }
+    }
+  },
+  "sourcesCount": {
+    "message": "+$value1$ kaynak",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "hiddenCount": {
+    "message": "$value1$ muhtemel reklam gizlendi.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "adChance": {
+    "message": "Reklam olasılığı %$value1$",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "shortDuration": {
+    "message": "en uzun videonun %$value1$'i kadar",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "longestVideo": {
+    "message": "sayfadaki en uzun video"
+  },
+  "adServer": {
+    "message": "Reklam sunucusu: $value1$",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "urlContains": {
+    "message": "URL'de $value1$ geçiyor",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "smallFile": {
+    "message": "5 MB'tan küçük dosya"
+  },
+  "durationFailed": {
+    "message": "Süre okunamadı"
+  },
+  "durationUnknown": {
+    "message": "Süre henüz bilinmiyor"
+  },
+  "longVideo": {
+    "message": "10 dakikadan uzun"
+  },
+  "seconds": {
+    "message": "$value1$ sn",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "minutes": {
+    "message": "$value1$ dk",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "refresh": {
+    "message": "Sayfayı yenileyip tekrar deneyin."
+  },
+  "docNoReply": {
+    "message": "İndirme belgesi yanıt vermedi."
+  },
+  "cancelled": {
+    "message": "İptal edildi."
+  },
+  "saved": {
+    "message": "İndirildi."
+  },
+  "onlyAudio": {
+    "message": "MP4 kaydedildi. Yayında yalnızca ses var."
+  },
+  "onlyVideo": {
+    "message": "MP4 kaydedildi. Yayında ses izi yok."
+  },
+  "savedTs": {
+    "message": "mp4'e çevrilemedi, .ts kaydedildi"
+  },
+  "interrupted": {
+    "message": "Dosya kaydı kesildi."
+  },
+  "unsupportedPreview": {
+    "message": "Bu tür için önizleme desteklenmiyor."
+  },
+  "analysisReply": {
+    "message": "Analiz belgesi yanıt vermedi."
+  },
+  "docClosed": {
+    "message": "İndirme belgesi kapandı. Tekrar deneyin."
+  },
+  "analysisClosed": {
+    "message": "Analiz oturumu kapandı."
+  },
+  "noPreviewSegment": {
+    "message": "Önizleme için parça bulunamadı."
+  },
+  "noVideoTrack": {
+    "message": "Parçada görüntü izi bulunamadı."
+  },
+  "noFrame": {
+    "message": "Oynatılabilir kare bulunamadı."
+  },
+  "noDimensions": {
+    "message": "Görüntü boyutu alınamadı."
+  },
+  "unsupportedCodec": {
+    "message": "Video açılamadı veya kodek desteklenmiyor."
+  },
+  "analysisTimeout": {
+    "message": "Analiz 15 saniyede tamamlanamadı."
+  },
+  "missingUrl": {
+    "message": "Listede adres eksik."
+  },
+  "urlType": {
+    "message": "Adres türü desteklenmiyor."
+  },
+  "badPlaylist": {
+    "message": "Geçerli bir M3U8 listesi bulunamadı."
+  },
+  "badRange": {
+    "message": "Geçersiz bayt aralığı."
+  },
+  "badOffset": {
+    "message": "Geçersiz bayt konumu."
+  },
+  "drm": {
+    "message": "SAMPLE-AES veya DRM korumalı yayın desteklenmiyor."
+  },
+  "missingIv": {
+    "message": "Şifreli MAP için IV gerekli."
+  },
+  "badFmp4": {
+    "message": "fMP4 desteklenmiyor."
+  },
+  "badIv": {
+    "message": "Geçersiz AES IV değeri."
+  },
+  "badKey": {
+    "message": "AES-128 anahtarı 16 bayt olmalı."
+  },
+  "idle": {
+    "message": "30 saniyedir veri gelmiyor."
+  },
+  "emptyResponse": {
+    "message": "Boş yanıt"
+  },
+  "wrongRange": {
+    "message": "Yanlış Range yanıtı."
+  },
+  "shortRange": {
+    "message": "Eksik Range yanıtı."
+  },
+  "attempts": {
+    "message": "3 deneme başarısız. "
+  },
+  "chain": {
+    "message": "Geçersiz liste zinciri."
+  },
+  "noSegments": {
+    "message": "Listede parça bulunamadı."
+  },
+  "emptyPlaylist": {
+    "message": "Boş medya listesi."
+  },
+  "initChanged": {
+    "message": "Yayın içinde init segmenti değişti."
+  },
+  "tracksChanged": {
+    "message": "Yayın izleri değişti."
+  },
+  "noMp4Segment": {
+    "message": "MP4 parçası üretilemedi."
+  },
+  "stopped": {
+    "message": "İndirme durduruldu."
+  },
+  "badBox": {
+    "message": "Geçersiz MP4 kutusu."
+  },
+  "sampleMissing": {
+    "message": "Eksik MP4 örneği."
+  },
+  "outOfBounds": {
+    "message": "MP4 örnekleri veri sınırını aşıyor."
+  },
+  "emptyTrack": {
+    "message": "MP4 izi boş."
+  },
+  "offscreenReason": {
+    "message": "Video önizlemesi oluşturmak ve HLS parçalarını Blob olarak birleştirmek."
+  }
+}

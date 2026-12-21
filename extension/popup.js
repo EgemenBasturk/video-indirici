@@ -1,3 +1,4 @@
+function msg(key, values = []) { return chrome.i18n.getMessage(key, values.map(String)); }
 function unsupported(url) {
   try { return /(^|\.)(youtube\.com|youtu\.be|googlevideo\.com)$/i.test(new URL(url).hostname.replace(/\.$/,"")); }
   catch { return false; }
@@ -51,7 +52,7 @@ function formatSize(bytes) {
     bytes /= 1000;
     index++;
   }
-  return bytes.toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " " + units[index];
+  return bytes.toLocaleString(document.documentElement.lang, { maximumFractionDigits: 1 }) + " " + units[index];
 }
 
 // 83.4 → "1:23", 5025 → "1:23:45"
@@ -65,9 +66,9 @@ function formatDuration(seconds) {
 }
 
 function variantLabel(v, index) {
-  const name = v.height ? v.height + "p" : v.resolution || "Kalite " + (index + 1);
+  const name = v.height ? v.height + "p" : v.resolution || msg("quality") + " " + (index + 1);
   if (v.estSize) return name + " · ~" + formatSize(v.estSize);
-  if (v.bandwidth) return name + " · " + Math.round(v.bandwidth / 1000).toLocaleString("tr-TR") + " kb/s";
+  if (v.bandwidth) return name + " · " + Math.round(v.bandwidth / 1000).toLocaleString(document.documentElement.lang) + " kb/s";
   return name;
 }
 
@@ -166,27 +167,27 @@ function buildShell() {
   logo.alt = "";
   ui.count = el("span", "count", "0");
   const toggle = el("label", "switch");
-  toggle.title = "Muhtemelen reklam olan videoları listeden gizle";
+  toggle.title = msg("hideAdsHint");
   ui.hideAds = el("input");
   ui.hideAds.type = "checkbox";
-  toggle.append(ui.hideAds, el("span", "track"), el("span", null, "Reklamları gizle"));
-  header.append(logo, el("h1", null, "Video İndirici"), ui.count, toggle);
+  toggle.append(ui.hideAds, el("span", "track"), el("span", null, msg("hideAds")));
+  header.append(logo, el("h1", null, msg("appName")), ui.count, toggle);
 
   // Mevcut ilerleme/iptal paneli (kimlikler eskisiyle aynı).
   ui.job = el("section", "job");
   ui.job.id = "job";
   ui.job.hidden = true;
-  ui.cancel = el("button", "cancel", "İptal");
+  ui.cancel = el("button", "cancel", msg("cancel"));
   ui.cancel.id = "cancel";
   ui.filename = el("b", "filename");
   ui.filename.id = "filename";
   ui.progressText = el("div", "progress-text");
   ui.progressText.id = "progressText";
   ui.progress = el("progress");
-  ui.progress.setAttribute("aria-label", "HLS indirme");
+  ui.progress.setAttribute("aria-label", msg("hlsDownload"));
   ui.job.append(ui.cancel, ui.filename, ui.progressText, ui.progress);
 
-  ui.empty = el("p", "empty", "Henüz video bulunamadı. Videoyu oynatmayı veya sayfayı yenilemeyi deneyin.");
+  ui.empty = el("p", "empty", msg("empty"));
   ui.list = el("ul", "cards");
   ui.hiddenNote = el("p", "hidden-note");
   ui.status = el("div", "status");
@@ -214,9 +215,9 @@ async function command(action, fields) {
   setStatus("");
   try {
     const result = await chrome.runtime.sendMessage({ target: "hls", action, ...fields });
-    if (!result?.ok) setStatus(result?.error || "İşlem başarısız.", true);
+    if (!result?.ok) setStatus(result?.error || msg("failed"), true);
   } catch {
-    setStatus("İndirme hizmetine ulaşılamadı.", true);
+    setStatus(msg("unavailable"), true);
   }
 }
 
@@ -237,9 +238,9 @@ async function download(item, title) {
   if (["mp4", "webm"].includes(item.type)) {
     try {
       await chrome.downloads.download({ url, filename: fileName(title, item.type) });
-      setStatus("İndirme başlatıldı.");
+      setStatus(msg("started"));
     } catch {
-      setStatus("İndirme başlatılamadı. Bağlantıyı kontrol edin.", true);
+      setStatus(msg("startFailed"), true);
     }
   } else if (item.type === "hls") {
     // Varyant seçildiyse url o varyanttır; başlık da sözleşmedeki gibi gönderilir.
@@ -250,9 +251,9 @@ async function download(item, title) {
 async function copyUrl(item) {
   try {
     await navigator.clipboard.writeText(selectedUrl(item));
-    setStatus("URL kopyalandı.");
+    setStatus(msg("copied"));
   } catch {
-    setStatus("URL kopyalanamadı.");
+    setStatus(msg("copyFailed"));
   }
 }
 
@@ -267,10 +268,10 @@ function showJob() {
   ui.progress.hidden = !job.running;
   ui.progress.max = job.total || 1;
   ui.progress.value = job.done;
-  let text = "Liste okunuyor…";
-  if (job.total) text = job.done + "/" + job.total + " parça · %" + Math.floor(100 * job.done / job.total);
-  if (job.recovering) text = "TS için yeniden indiriliyor · " + text;
-  if (job.downloadId != null) text += " · Kaydediliyor…";
+  let text = msg("reading");
+  if (job.total) text = msg("progressCount", [job.done,job.total,Math.floor(100 * job.done / job.total)]);
+  if (job.recovering) text = msg("retryTS") + text;
+  if (job.downloadId != null) text += msg("saving");
   ui.progressText.textContent = job.running ? text : job.status;
 }
 
@@ -285,18 +286,18 @@ function iconButton(name, label, className = "icon-btn") {
 
 // HLS/mp4/webm indirilebilir; HLS bir iş sürerken beklemeli.
 function downloadState(item) {
-  if (["mp4", "webm"].includes(item.type)) return { disabled: false, label: "İndir", hint: "" };
+  if (["mp4", "webm"].includes(item.type)) return { disabled: false, label: msg("download"), hint: "" };
   if (item.type === "hls") {
     const busy = Boolean(job?.running);
-    return { disabled: busy, label: "İndir", hint: busy ? "Önce devam eden HLS indirmesini bitirin." : "" };
+    return { disabled: busy, label: msg("download"), hint: busy ? msg("busy") : "" };
   }
-  return { disabled: true, label: item.type === "video" ? "Tür belirsiz" : "DASH yakında", hint: "" };
+  return { disabled: true, label: item.type === "video" ? msg("unknownType") : msg("dashSoon"), hint: "" };
 }
 
 // Analiz hatası indirmeyi engellemez: soluk ⓘ, tam metin ipucunda.
 function problemOf(item) {
   if (item.meta?.status !== "error") return "";
-  return "Önizleme alınamadı" + (item.meta.error ? ": " + item.meta.error : "");
+  return msg("noPreview") + (item.meta.error ? ": " + item.meta.error : "");
 }
 
 function createCard() {
@@ -318,10 +319,10 @@ function createCard() {
   const body = el("div", "body");
   const top = el("div", "top");
   c.type = el("span", "badge");
-  c.adTag = el("span", "ad-tag", "Muhtemelen reklam");
+  c.adTag = el("span", "ad-tag", msg("likelyAd"));
   c.more = el("button", "more");
   c.more.setAttribute("aria-expanded", "false");
-  c.copy = iconButton("copy", "URL kopyala");
+  c.copy = iconButton("copy", msg("copyUrl"));
   top.append(c.type, c.adTag, c.more, el("span", "spacer"), c.copy);
 
   const titleRow = el("div", "title-row");
@@ -329,18 +330,18 @@ function createCard() {
   c.input = el("input", "title-input");
   c.input.hidden = true;
   c.input.maxLength = 120;
-  c.edit = iconButton("edit", "Dosya adını düzenle");
+  c.edit = iconButton("edit", msg("editName"));
   titleRow.append(c.title, c.input, c.edit);
 
   c.quality = el("select", "quality");
-  c.quality.setAttribute("aria-label", "Kalite");
+  c.quality.setAttribute("aria-label", msg("quality"));
   c.variantKey = "";
 
   c.info = el("div", "info");
   c.note = el("div", "note");
 
   const actions = el("div", "actions");
-  c.download = el("button", "download", "İndir");
+  c.download = el("button", "download", msg("download"));
   actions.append(c.info, c.download);
 
   c.sources = el("ul", "sources");
@@ -411,10 +412,10 @@ function sourceRow(c, item) {
     row.append(warn);
   }
   const state = downloadState(item);
-  const get = iconButton("download", state.disabled ? state.hint || state.label : "Bu kaynağı indir");
+  const get = iconButton("download", state.disabled ? state.hint || state.label : msg("downloadSource"));
   get.disabled = state.disabled;
   get.onclick = () => download(item, titleOf(c));
-  const copy = iconButton("copy", "URL kopyala");
+  const copy = iconButton("copy", msg("copyUrl"));
   copy.onclick = () => copyUrl(item);
   row.append(get, copy);
   return row;
@@ -455,7 +456,7 @@ function updateCard(c, group, ad) {
   c.root.classList.toggle("is-ad", ad.isAd);
   c.adTag.hidden = !ad.isAd;
   c.adTag.title = ad.reasons.join("\n");
-  c.root.title = ad.isAd ? "Reklam olasılığı %" + Math.round(ad.score * 100) + "\n" + ad.reasons.join("\n") : "";
+  c.root.title = ad.isAd ? msg("adChance",[Math.round(ad.score * 100)]) + "\n" + ad.reasons.join("\n") : "";
 
   // Kalite menüsü: seçenekler sadece varyant listesi değişince yeniden kurulur.
   const key = variants.map(v => v.url + "|" + v.estSize).join(" ");
@@ -476,10 +477,10 @@ function updateCard(c, group, ad) {
   else if (item.size) parts.push(formatSize(item.size));
   const height = chosen?.height || meta.height;
   if (height && !chosen) parts.push(height + "p");
-  c.info.textContent = parts.join(" · ") || "Boyut bilinmiyor";
+  c.info.textContent = parts.join(" · ") || msg("sizeUnknown");
 
   // Sadece "analiz sürüyor" notu kalır; analiz hatası ⓘ ile gösterilir.
-  c.note.textContent = !item.meta || meta.status === "pending" ? "Analiz ediliyor…" : "";
+  c.note.textContent = !item.meta || meta.status === "pending" ? msg("analyzing") : "";
   c.note.hidden = !c.note.textContent;
 
   const state = downloadState(item);
@@ -491,8 +492,8 @@ function updateCard(c, group, ad) {
   const others = group.others;
   c.more.hidden = others.length === 0;
   if (!others.length) c.expanded = false;
-  c.more.textContent = "+" + others.length + " kaynak";
-  c.more.title = c.expanded ? "Diğer kaynakları gizle" : "Aynı videonun diğer kaynaklarını göster";
+  c.more.textContent = msg("sourcesCount",[others.length]);
+  c.more.title = c.expanded ? msg("hideSources") : msg("showSources");
   c.more.setAttribute("aria-expanded", String(c.expanded));
   c.more.classList.toggle("open", c.expanded);
   c.sources.hidden = !c.expanded;
@@ -538,7 +539,7 @@ function render() {
 
   ui.count.textContent = visible.length;
   ui.empty.hidden = visible.length > 0;
-  ui.hiddenNote.textContent = hiddenCount ? hiddenCount + " muhtemel reklam gizlendi." : "";
+  ui.hiddenNote.textContent = hiddenCount ? msg("hiddenCount",[hiddenCount]) : "";
   ui.hiddenNote.hidden = !hiddenCount;
 
   // Kart, üyelerinden birinin önceki kartıyla eşlenir: ana kaynak değişse de
@@ -569,11 +570,13 @@ function render() {
 
 // ─── Başlangıç ──────────────────────────────────────────────────────────────
 async function init() {
+  document.documentElement.lang = chrome.i18n.getMessage("@@ui_locale").replace("_","-");
+  document.title = msg("appName");
   buildShell();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
   if (unsupported(tab.url)) {
-    ui.empty.textContent = "Bu sitede desteklenmiyor";
+    ui.empty.textContent = msg("unsupportedSite");
     return;
   }
   tabId = tab.id;
@@ -600,5 +603,5 @@ async function init() {
 }
 init().catch(() => {
   if (!ui.status) buildShell();
-  setStatus("Sekmenin video listesi okunamadı.", true);
+  setStatus(msg("listFailed"), true);
 });

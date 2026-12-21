@@ -3,7 +3,7 @@
 //
 // Nasıl çalışır? Puan BASE_SCORE'dan başlar, her sinyal kendi ağırlığını ekler
 // (eksi ağırlık = "ana içerik" kanıtı), sonuç 0..1 arasına sıkıştırılır.
-// Puan AD_THRESHOLD ve üstündeyse "Muhtemelen reklam" denir.
+// Puan AD_THRESHOLD ve üstündeyse reklam olasılığı yüksek kabul edilir.
 //
 // Süre bilinmiyorsa (analiz sürüyor / başarısız) karar VERİLMEZ:
 // { score: null, isAd: false, unknown: true } döner. Süre en güçlü sinyal
@@ -91,7 +91,10 @@ function hostMatches(hostname, domain) {
 }
 
 function formatSeconds(seconds) {
-  return seconds < 60 ? Math.round(seconds) + " sn" : Math.round(seconds / 60) + " dk";
+  const short = seconds < 60;
+  const value = String(Math.round(short ? seconds : seconds / 60));
+  return globalThis.chrome?.i18n?.getMessage(short ? "seconds" : "minutes", value)
+    || value + (short ? " sn" : " dk");
 }
 
 // ─── SENİN FONKSİYONUN ──────────────────────────────────────────────────────
@@ -108,7 +111,6 @@ function formatSeconds(seconds) {
 //     (Sayfada sadece kısa videolar varsa, örn. Twitter, hiçbirini reklam sayma!)
 //   - oran = duration / longest
 //   - oran < RELATIVE_SHORT_RATIO  → WEIGHTS.relativeShort ile "en uzun videonun %3'ü kadar" gibi bir neden
-//   - oran >= 0.9                  → WEIGHTS.relativeMain ile "sayfadaki en uzun video"
 //   - arada kalırsa                → null
 //   - Yüzde yazmak için: Math.round(oran * 100)
 //
@@ -122,12 +124,12 @@ function relativeDurationSignal(duration, longest) {
 
   // 3) Çok kısaysa: reklam sinyali
   if (oran < RELATIVE_SHORT_RATIO) {
-    return { weight: WEIGHTS.relativeShort, reason: "en uzun videonun %" + Math.round(oran * 100) + "'i kadar" };
+    return { weight: WEIGHTS.relativeShort, reason: (globalThis.chrome?.i18n?.getMessage("shortDuration",String(Math.round(oran*100))) || "en uzun videonun %" + Math.round(oran * 100) + "'i kadar") };
   }
 
   // 4) En uzunun kendisi (ya da ona çok yakın): ana içerik
   if (oran >= 0.9) {
-    return { weight: WEIGHTS.relativeMain, reason: "sayfadaki en uzun video" };
+    return { weight: WEIGHTS.relativeMain, reason: (globalThis.chrome?.i18n?.getMessage("longestVideo") || "sayfadaki en uzun video") };
   }
 
   // 5) Arada kalıyorsa
@@ -150,13 +152,13 @@ function scoreItem(item, context = {}) {
     const domain = AD_DOMAINS.find(d => hostMatches(host, d));
     if (domain) {
       score += WEIGHTS.adDomain;
-      reasons.push("Reklam sunucusu: " + domain);
+      reasons.push((globalThis.chrome?.i18n?.getMessage("adServer",String(domain)) || "Reklam sunucusu: " + domain));
     }
     const haystack = (host + url.pathname + url.search).toLowerCase();
     const pattern = AD_URL_PATTERNS.find(p => p.re.test(haystack));
     if (pattern) {
       score += WEIGHTS.adUrlPattern;
-      reasons.push("URL'de " + pattern.label + " geçiyor");
+      reasons.push((globalThis.chrome?.i18n?.getMessage("urlContains",String(pattern.label)) || "URL'de " + pattern.label + " geçiyor"));
     }
   }
 
@@ -165,14 +167,14 @@ function scoreItem(item, context = {}) {
   const size = Number(item && item.size);
   if (["mp4", "webm"].includes(type) && Number.isFinite(size) && size > 0 && size < SMALL_FILE_BYTES) {
     score += WEIGHTS.smallFile;
-    reasons.push("5 MB'tan küçük dosya");
+    reasons.push((globalThis.chrome?.i18n?.getMessage("smallFile") || "5 MB'tan küçük dosya"));
   }
 
   // Süre: yoksa karar verme.
   const meta = item && item.meta;
   const duration = meta && Number.isFinite(meta.duration) && meta.duration > 0 ? meta.duration : null;
   if (duration == null) {
-    reasons.unshift(meta && meta.status === "error" ? "Süre okunamadı" : "Süre henüz bilinmiyor");
+    reasons.unshift(meta && meta.status === "error" ? (globalThis.chrome?.i18n?.getMessage("durationFailed") || "Süre okunamadı") : (globalThis.chrome?.i18n?.getMessage("durationUnknown") || "Süre henüz bilinmiyor"));
     return { score: null, isAd: false, unknown: true, reasons };
   }
 
@@ -185,7 +187,7 @@ function scoreItem(item, context = {}) {
   // Tek başına çok uzun video her durumda ana içerik kanıtıdır.
   if (duration > LONG_SECONDS) {
     score += WEIGHTS.durationLong;
-    reasons.push("10 dakikadan uzun");
+    reasons.push((globalThis.chrome?.i18n?.getMessage("longVideo") || "10 dakikadan uzun"));
   }
 
   score = Math.round(Math.min(1, Math.max(0, score)) * 100) / 100;

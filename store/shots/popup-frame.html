@@ -1,0 +1,159 @@
+<!doctype html>
+<!--
+  Store ekran görüntüleri için popup karesi. render.sh bunu 420x600 PNG'ye çizer,
+  shot.html o PNG'yi yerleştirir.
+  Gerçek extension/popup.js + popup.css + adscore.js çalışır; chrome.* API'leri
+  nötr örnek verilerle taklit edilir (extension/dev/popup-preview.html gibi).
+  Kipler (hash): #grup → grup açık + kalite menüsü açık; #indirme → HLS ilerlemesi.
+  Tüm başlıklar ve adresler uydurmadır (.example alan adları).
+-->
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <title>Popup karesi</title>
+  <base href="../../extension/">
+  <link rel="stylesheet" href="popup.css">
+  <style>
+    html, body { overflow: hidden; }
+    /* Kalite menüsünün açık hali (yerel <select> açılır listesi ekran görüntüsüne çıkmaz). */
+    .fake-menu { position: absolute; z-index: 5; background: #232834; border: 1px solid #3a4356; border-radius: 8px;
+      box-shadow: 0 10px 28px rgba(0,0,0,.55); padding: 4px; font-size: 13px; }
+    .fake-menu div { padding: 5px 10px; border-radius: 5px; color: #dfe5ef; white-space: nowrap; }
+    .fake-menu div.on { background: #4f7cff; color: #fff; }
+  </style>
+  <script>
+  (() => {
+    const mode = location.hash.slice(1) || "grup";
+
+    // ── Uydurma önizleme resimleri (canvas çizimi; fotoğraf/telifli içerik yok) ──
+    function landscape() {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 144;
+      const g = c.getContext("2d");
+      const sky = g.createLinearGradient(0, 0, 0, 144);
+      sky.addColorStop(0, "#f6b36b"); sky.addColorStop(.55, "#e8785a"); sky.addColorStop(1, "#5b3a5e");
+      g.fillStyle = sky; g.fillRect(0, 0, 256, 144);
+      g.fillStyle = "#ffe3a3"; g.beginPath(); g.arc(170, 70, 18, 0, 7); g.fill();
+      const hill = (color, pts) => { g.fillStyle = color; g.beginPath(); g.moveTo(0, 144); pts.forEach(([x, y]) => g.lineTo(x, y)); g.lineTo(256, 144); g.fill(); };
+      hill("#6d4a6f", [[0, 92], [50, 60], [95, 88], [150, 52], [210, 86], [256, 70]]);
+      hill("#3d2c4a", [[0, 112], [60, 90], [120, 110], [180, 86], [256, 108]]);
+      hill("#20192c", [[0, 130], [90, 118], [170, 132], [256, 120]]);
+      return c.toDataURL("image/jpeg", .85);
+    }
+    function stage() {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 144;
+      const g = c.getContext("2d");
+      const bg = g.createLinearGradient(0, 0, 0, 144);
+      bg.addColorStop(0, "#1d2a4a"); bg.addColorStop(1, "#0d1220");
+      g.fillStyle = bg; g.fillRect(0, 0, 256, 144);
+      g.fillStyle = "#3b5ba5"; g.fillRect(40, 18, 176, 64);           // perde
+      g.fillStyle = "#c9d7ff"; g.fillRect(56, 34, 80, 6); g.fillRect(56, 48, 120, 4); g.fillRect(56, 58, 100, 4);
+      g.fillStyle = "#2a3350"; g.fillRect(150, 92, 34, 34);            // kürsü
+      g.fillStyle = "#e9c9a8"; g.beginPath(); g.arc(167, 80, 7, 0, 7); g.fill();
+      g.fillStyle = "#0a0e18"; for (let i = 0; i < 9; i++) { g.beginPath(); g.arc(14 + i * 30, 146, 13, 0, 7); g.fill(); }
+      return c.toDataURL("image/jpeg", .85);
+    }
+    function city() {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 144;
+      const g = c.getContext("2d");
+      g.fillStyle = "#16324a"; g.fillRect(0, 0, 256, 144);
+      g.fillStyle = "#2c5d7c"; [[10,60,30],[45,40,26],[76,70,22],[104,30,34],[144,55,28],[178,45,30],[214,66,34]].forEach(([x,y,w]) => g.fillRect(x, y, w, 144 - y));
+      g.fillStyle = "#ffd36b"; for (let i = 0; i < 40; i++) g.fillRect(12 + (i * 37) % 236, 50 + (i * 23) % 80, 3, 3);
+      return c.toDataURL("image/jpeg", .85);
+    }
+
+    const meta = extra => ({ status: "done", error: null, duration: null, thumb: null, width: null, height: null,
+      isMaster: false, variants: [], parent: null, ...extra });
+    const page = "https://belgesel.example/doga/bolum-3";
+    const D = 3125; // 52:05
+    const v = (h, res, bw) => ({ url: `https://media.belgesel.example/doga/s3/${h}p/index.m3u8`, bandwidth: bw,
+      resolution: res, height: h, codecs: "avc1.640028,mp4a.40.2", estSize: Math.round(bw * D / 8) });
+    const variants = [v(1080, "1920x1080", 4200000), v(720, "1280x720", 2200000), v(480, "854x480", 1000000)];
+    const T = "Doğa Belgeseli – Bölüm 3";
+    const items = [
+      { url: "https://media.belgesel.example/doga/s3/master.m3u8", pageUrl: page, type: "hls", size: null, title: T,
+        meta: meta({ duration: D, thumb: landscape(), width: 1920, height: 1080, isMaster: true, variants }) },
+      { url: "https://dl.belgesel.example/doga/s3-720.mp4", pageUrl: page, type: "mp4", size: 812000000, title: T,
+        meta: meta({ duration: D - 0.4, width: 1280, height: 720 }) },
+      { url: "https://dl.belgesel.example/doga/s3-360.mp4", pageUrl: page, type: "mp4", size: 236000000, title: T,
+        meta: meta({ duration: D + 0.3, width: 640, height: 360 }) },
+      { url: "https://media.konferans.example/2026/acilis/index.m3u8", pageUrl: page, type: "hls", size: null,
+        title: "Konferans Kaydı – Açılış Oturumu",
+        meta: meta({ duration: 1902, thumb: stage(), width: 1280, height: 720, isMaster: true,
+          variants: [{ url: "https://media.konferans.example/2026/acilis/720p.m3u8", bandwidth: 1800000, resolution: "1280x720", height: 720, estSize: Math.round(1800000 * 1902 / 8) }] }) },
+      { url: "https://cdn.sehir.example/klipler/gece.webm", pageUrl: page, type: "webm", size: 41500000,
+        title: "Şehir Işıkları (kısa film)", meta: meta({ duration: 744, thumb: city(), width: 1280, height: 720 }) },
+      { url: "https://ads.example.net/vast/preroll-15.mp4", pageUrl: page, type: "mp4", size: 1400000,
+        title: "Tanıtım", meta: meta({ duration: 15, width: 1280, height: 720 }) }
+    ];
+
+    // ── chrome.* taklidi ──
+    const job = mode === "indirme"
+      ? { id: "j1", tabId: 1, url: variants[0].url, filename: "Doğa Belgeseli – Bölüm 3.mp4", running: true, done: 389, total: 626 }
+      : null;
+    const session = { "videos:1": items, hls: job };
+    const local = { hideAds: mode === "indirme" };
+    const pick = (store, keys) => Object.fromEntries([].concat(keys).filter(k => k in store).map(k => [k, store[k]]));
+    // chrome.i18n taklidi: _locales/<dil>/messages.json eşzamanlı okunur
+    // (file:// + --allow-file-access-from-files). Dil: ?lang=en, varsayılan tr.
+    const lang = new URLSearchParams(location.search).get("lang") || "tr";
+    const xhr = new XMLHttpRequest();
+    xhr.open("GET", "_locales/" + lang + "/messages.json", false);
+    xhr.send();
+    const messages = JSON.parse(xhr.responseText);
+    const i18n = {
+      getMessage(key, values = []) {
+        if (key === "@@ui_locale") return lang;
+        const entry = messages[key];
+        if (!entry) return "";
+        const subs = [].concat(values).map(String);
+        const ph = Object.fromEntries(Object.entries(entry.placeholders || {}).map(([k, v]) => [k.toLowerCase(), v.content]));
+        return entry.message
+          .replace(/\$([a-z0-9_@]+)\$/gi, (m, name) => ph[name.toLowerCase()] ?? m)
+          .replace(/\$(\d)/g, (m, n) => subs[n - 1] ?? "");
+      }
+    };
+
+    window.chrome = {
+      i18n,
+      tabs: { query: async () => [{ id: 1, url: page }] },
+      storage: {
+        session: { get: async k => structuredClone(pick(session, k)), onChanged: { addListener() {} } },
+        local: { get: async k => pick(local, k), set: async () => {} }
+      },
+      downloads: { download: async () => 1 },
+      runtime: { sendMessage: async () => ({ ok: true }) }
+    };
+
+    function openQualityMenu(card) {
+      const select = card.querySelector(".quality");
+      const r = select.getBoundingClientRect();
+      const menu = document.createElement("div");
+      menu.className = "fake-menu";
+      [...select.options].forEach((o, i) => {
+        const row = document.createElement("div");
+        row.textContent = o.textContent;
+        if (i === 0) row.className = "on";
+        menu.append(row);
+      });
+      menu.style.left = r.left + "px";
+      menu.style.top = r.bottom + 2 + "px";
+      menu.style.minWidth = r.width + "px";
+      document.body.append(menu);
+      select.style.outline = "2px solid #4f7cff";
+    }
+
+    // Çizim bitince kipe göre etkileşim.
+    setTimeout(() => {
+      const first = document.querySelector(".card");
+      if (mode === "grup") {
+        first.querySelector(".more").click();
+        openQualityMenu(first);
+      }
+    }, 300);
+  })();
+  </script>
+  <script defer src="adscore.js"></script>
+  <script defer src="popup.js"></script>
+</head>
+<body></body>
+</html>

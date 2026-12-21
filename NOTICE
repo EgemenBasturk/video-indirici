@@ -1,0 +1,12 @@
+Video İndirici
+Copyright (c) 2026 Aziz Egemen Basturk
+Licensed under the MIT License (see LICENSE).
+
+This product bundles third-party software:
+
+mux.js 6.3.0
+  File: extension/vendor/mux.min.js
+  Licensed under the Apache License, Version 2.0
+  Full license text: extension/vendor/LICENSE-muxjs
+  Source: https://github.com/videojs/mux.js
+  The file is the unmodified dist/mux.min.js from the npm package.

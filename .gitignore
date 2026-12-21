@@ -1,2 +1,6 @@
 # test fixture ciktilari (tests/make-fixtures.sh uretir, ikili; commit edilmez)
 tests/fixtures/
+
+/dist/
+# store/shots/render.sh ara ciktilari (popup kareleri)
+store/shots/popup-*.png

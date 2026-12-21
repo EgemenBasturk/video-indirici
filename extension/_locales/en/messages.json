@@ -1,0 +1,326 @@
+{
+  "appName": {
+    "message": "Video Downloader - HLS & MP4"
+  },
+  "appDescription": {
+    "message": "Finds videos on web pages. Saves HLS streams as MP4 with quality choice, and MP4/WebM files directly."
+  },
+  "hideAdsHint": {
+    "message": "Hide videos likely to be ads"
+  },
+  "hideAds": {
+    "message": "Hide ads"
+  },
+  "cancel": {
+    "message": "Cancel"
+  },
+  "hlsDownload": {
+    "message": "HLS download"
+  },
+  "empty": {
+    "message": "No videos found yet. Play the video or refresh the page."
+  },
+  "failed": {
+    "message": "Operation failed."
+  },
+  "unavailable": {
+    "message": "Download service unavailable."
+  },
+  "started": {
+    "message": "Download started."
+  },
+  "startFailed": {
+    "message": "Could not start the download. Check the link."
+  },
+  "copied": {
+    "message": "URL copied."
+  },
+  "copyFailed": {
+    "message": "Could not copy the URL."
+  },
+  "reading": {
+    "message": "Reading playlist…"
+  },
+  "retryTS": {
+    "message": "Downloading TS again · "
+  },
+  "saving": {
+    "message": " · Saving…"
+  },
+  "download": {
+    "message": "Download"
+  },
+  "busy": {
+    "message": "Finish the current HLS download first."
+  },
+  "unknownType": {
+    "message": "Unknown format"
+  },
+  "dashSoon": {
+    "message": "DASH coming soon"
+  },
+  "noPreview": {
+    "message": "Preview unavailable"
+  },
+  "likelyAd": {
+    "message": "Likely ad"
+  },
+  "copyUrl": {
+    "message": "Copy URL"
+  },
+  "editName": {
+    "message": "Edit filename"
+  },
+  "quality": {
+    "message": "Quality"
+  },
+  "downloadSource": {
+    "message": "Download this source"
+  },
+  "sizeUnknown": {
+    "message": "Size unknown"
+  },
+  "analyzing": {
+    "message": "Analyzing…"
+  },
+  "hideSources": {
+    "message": "Hide other sources"
+  },
+  "showSources": {
+    "message": "Show other sources for this video"
+  },
+  "unsupportedSite": {
+    "message": "This site is unsupported"
+  },
+  "listFailed": {
+    "message": "Could not read this tab’s video list."
+  },
+  "progressCount": {
+    "message": "$value1$/$value2$ segments · $value3$%",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      },
+      "value2": {
+        "content": "$2"
+      },
+      "value3": {
+        "content": "$3"
+      }
+    }
+  },
+  "sourcesCount": {
+    "message": "+$value1$ more",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "hiddenCount": {
+    "message": "Likely ads hidden: $value1$.",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "adChance": {
+    "message": "Ad likelihood: $value1$%",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "shortDuration": {
+    "message": "$value1$% of the longest video",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "longestVideo": {
+    "message": "longest video on the page"
+  },
+  "adServer": {
+    "message": "Ad server: $value1$",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "urlContains": {
+    "message": "URL contains $value1$",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "smallFile": {
+    "message": "File smaller than 5 MB"
+  },
+  "durationFailed": {
+    "message": "Could not read duration"
+  },
+  "durationUnknown": {
+    "message": "Duration not yet known"
+  },
+  "longVideo": {
+    "message": "Longer than 10 minutes"
+  },
+  "seconds": {
+    "message": "$value1$ sec",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "minutes": {
+    "message": "$value1$ min",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "refresh": {
+    "message": "Refresh the page and try again."
+  },
+  "docNoReply": {
+    "message": "The download document did not respond."
+  },
+  "cancelled": {
+    "message": "Cancelled."
+  },
+  "saved": {
+    "message": "Downloaded."
+  },
+  "onlyAudio": {
+    "message": "MP4 saved. This stream contains audio only."
+  },
+  "onlyVideo": {
+    "message": "MP4 saved. This stream contains video only."
+  },
+  "savedTs": {
+    "message": "Could not convert to MP4. Saved as TS."
+  },
+  "interrupted": {
+    "message": "Saving the file was interrupted."
+  },
+  "unsupportedPreview": {
+    "message": "Preview unavailable for this format."
+  },
+  "analysisReply": {
+    "message": "The analysis document did not respond."
+  },
+  "docClosed": {
+    "message": "The download document closed. Try again."
+  },
+  "analysisClosed": {
+    "message": "The analysis session closed."
+  },
+  "noPreviewSegment": {
+    "message": "No segment available for preview."
+  },
+  "noVideoTrack": {
+    "message": "No video track in the segment."
+  },
+  "noFrame": {
+    "message": "No playable frame found."
+  },
+  "noDimensions": {
+    "message": "Could not read video dimensions."
+  },
+  "unsupportedCodec": {
+    "message": "Cannot open the video or decode this format."
+  },
+  "analysisTimeout": {
+    "message": "Analysis timed out after 15 seconds."
+  },
+  "missingUrl": {
+    "message": "Missing URL in playlist."
+  },
+  "urlType": {
+    "message": "Unsupported URL scheme."
+  },
+  "badPlaylist": {
+    "message": "Invalid M3U8 playlist."
+  },
+  "badRange": {
+    "message": "Invalid byte range."
+  },
+  "badOffset": {
+    "message": "Invalid byte offset."
+  },
+  "drm": {
+    "message": "SAMPLE-AES and DRM-protected streams are unsupported."
+  },
+  "missingIv": {
+    "message": "An encrypted initialization segment requires an IV."
+  },
+  "badFmp4": {
+    "message": "Unsupported fMP4 segment layout."
+  },
+  "badIv": {
+    "message": "Invalid AES IV."
+  },
+  "badKey": {
+    "message": "An AES-128 key must contain 16 bytes."
+  },
+  "idle": {
+    "message": "No data received for 30 seconds."
+  },
+  "emptyResponse": {
+    "message": "Empty response"
+  },
+  "wrongRange": {
+    "message": "Unexpected byte range in response."
+  },
+  "shortRange": {
+    "message": "Incomplete byte range in response."
+  },
+  "attempts": {
+    "message": "Three attempts failed. "
+  },
+  "chain": {
+    "message": "Invalid playlist chain."
+  },
+  "noSegments": {
+    "message": "No segments found in the playlist."
+  },
+  "emptyPlaylist": {
+    "message": "Empty media playlist."
+  },
+  "initChanged": {
+    "message": "The initialization segment changed within the stream."
+  },
+  "tracksChanged": {
+    "message": "The stream tracks changed."
+  },
+  "noMp4Segment": {
+    "message": "Could not create an MP4 segment."
+  },
+  "stopped": {
+    "message": "Download stopped."
+  },
+  "badBox": {
+    "message": "Invalid MP4 box."
+  },
+  "sampleMissing": {
+    "message": "Missing MP4 sample."
+  },
+  "outOfBounds": {
+    "message": "MP4 samples exceed the media data bounds."
+  },
+  "emptyTrack": {
+    "message": "Empty MP4 track."
+  },
+  "offscreenReason": {
+    "message": "Generate video previews and combine HLS segments for download."
+  }
+}

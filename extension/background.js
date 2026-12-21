@@ -1,3 +1,60 @@
+// Offscreen belgesi yalnızca runtime API'sini kullanabilir. Durumu
+// kaydetmeden veya popup'a yanıt vermeden önce kullanıcı diline çevir.
+const messageKeys = new Map(Object.entries({
+  "Önce devam eden HLS indirmesini bitirin.": "busy",
+  "Sayfayı yenileyip tekrar deneyin.": "refresh",
+  "İndirme belgesi yanıt vermedi.": "docNoReply",
+  "İptal edildi.": "cancelled",
+  "İndirildi.": "saved",
+  "MP4 kaydedildi. Yayında yalnızca ses var.": "onlyAudio",
+  "MP4 kaydedildi. Yayında ses izi yok.": "onlyVideo",
+  "mp4'e çevrilemedi, .ts kaydedildi": "savedTs",
+  "Dosya kaydı kesildi.": "interrupted",
+  "Bu tür için önizleme desteklenmiyor.": "unsupportedPreview",
+  "Analiz belgesi yanıt vermedi.": "analysisReply",
+  "İndirme belgesi kapandı. Tekrar deneyin.": "docClosed",
+  "Analiz oturumu kapandı.": "analysisClosed",
+  "Önizleme için parça bulunamadı.": "noPreviewSegment",
+  "Parçada görüntü izi bulunamadı.": "noVideoTrack",
+  "Oynatılabilir kare bulunamadı.": "noFrame",
+  "Görüntü boyutu alınamadı.": "noDimensions",
+  "Video açılamadı veya kodek desteklenmiyor.": "unsupportedCodec",
+  "Analiz 15 saniyede tamamlanamadı.": "analysisTimeout",
+  "Listede adres eksik.": "missingUrl",
+  "Adres türü desteklenmiyor.": "urlType",
+  "Geçerli bir M3U8 listesi bulunamadı.": "badPlaylist",
+  "Geçersiz bayt aralığı.": "badRange",
+  "Geçersiz bayt konumu.": "badOffset",
+  "SAMPLE-AES veya DRM korumalı yayın desteklenmiyor.": "drm",
+  "Şifreli MAP için IV gerekli.": "missingIv",
+  "fMP4 desteklenmiyor.": "badFmp4",
+  "Geçersiz AES IV değeri.": "badIv",
+  "AES-128 anahtarı 16 bayt olmalı.": "badKey",
+  "30 saniyedir veri gelmiyor.": "idle",
+  "Boş yanıt": "emptyResponse",
+  "Yanlış Range yanıtı.": "wrongRange",
+  "Eksik Range yanıtı.": "shortRange",
+  "3 deneme başarısız. ": "attempts",
+  "Geçersiz liste zinciri.": "chain",
+  "Listede parça bulunamadı.": "noSegments",
+  "Boş medya listesi.": "emptyPlaylist",
+  "Yayın içinde init segmenti değişti.": "initChanged",
+  "Yayın izleri değişti.": "tracksChanged",
+  "MP4 parçası üretilemedi.": "noMp4Segment",
+  "İndirme durduruldu.": "stopped",
+  "Geçersiz MP4 kutusu.": "badBox",
+  "Eksik MP4 örneği.": "sampleMissing",
+  "MP4 örnekleri veri sınırını aşıyor.": "outOfBounds",
+  "MP4 izi boş.": "emptyTrack",
+  "Video önizlemesi oluşturmak ve HLS parçalarını Blob olarak birleştirmek.": "offscreenReason"
+}));
+function userMessage(text) {
+  const key = messageKeys.get(text);
+  if (key) return chrome.i18n?.getMessage(key) || text;
+  const prefix = "3 deneme başarısız. ";
+  if (text?.startsWith(prefix)) return userMessage(prefix) + userMessage(text.slice(prefix.length));
+  return text;
+}
 function unsupported(url) {
   try { return /(^|\.)(youtube\.com|youtu\.be|googlevideo\.com)$/i.test(new URL(url).hostname.replace(/\.$/,"")); }
   catch { return false; }
@@ -207,7 +264,7 @@ async function finish(job, status) {
     await removeHeaders();
   } finally {
     await chrome.offscreen.closeDocument().catch(() => {});
-    await putJob({ ...job, hosts: [], running: false, status });
+    await putJob({ ...job, hosts: [], running: false, status:userMessage(status) });
     paused = false;
     pump();
   }
@@ -292,7 +349,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const from = ["start", "cancel"].includes(message.action) ? "popup.html" : "offscreen.html";
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL(from)) return;
   serializeHls(() => handleHls(message)).then(
-    () => reply({ ok: true }), error => reply({ ok: false, error: error.message })
+    () => reply({ ok: true }), error => reply({ ok: false, error: userMessage(error.message) })
   );
   return true;
 });
@@ -320,7 +377,7 @@ function ensureDocument() {
       const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
       if (!contexts.length) await chrome.offscreen.createDocument({
         url: "offscreen.html", reasons: ["BLOBS"],
-        justification: "Video önizlemesi oluşturmak ve HLS parçalarını Blob olarak birleştirmek."
+        justification: userMessage("Video önizlemesi oluşturmak ve HLS parçalarını Blob olarak birleştirmek.")
       });
     })().finally(() => { opening = null; });
   }
@@ -424,7 +481,7 @@ async function runAnalysis(id, task) {
         continue;
       }
       const {partUrls = [], ...details} = meta;
-      item.meta = { ...details };
+      item.meta = { ...details, error:userMessage(details.error) };
       const tabId = Number(key.slice("videos:".length));
       const partKey = "parts:" + tabId;
       const known = new Set((await session.get(partKey))[partKey]);
@@ -450,7 +507,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     return;
   }
   prepareHosts(task, [message.host], message.id).then(
-    () => reply({ ok: true }), error => reply({ ok: false, error: error.message })
+    () => reply({ ok: true }), error => reply({ ok: false, error: userMessage(error.message) })
   );
   return true;
 });

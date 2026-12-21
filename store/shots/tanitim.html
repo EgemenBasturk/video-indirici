@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- Küçük tanıtım kutusu 440x280 (Chrome Web Store "small promo tile"). -->
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Tanıtım kutusu</title>
+<style>
+  html, body { margin: 0; width: 440px; height: 280px; overflow: hidden; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #f1f4f8;
+    background: radial-gradient(120% 90% at 85% 10%, #1f2b1a 0%, #11151c 55%, #0b0e13 100%);
+    display: flex; align-items: center; gap: 26px; padding: 0 34px; box-sizing: border-box; position: relative; }
+  img { width: 112px; height: 112px; flex: none; filter: drop-shadow(0 8px 22px rgba(176, 245, 58, .25)); }
+  h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.05; letter-spacing: -.02em; }
+  p { margin: 0; font-size: 16px; line-height: 1.35; color: #c6cdd8; }
+  p b { color: #B0F53A; font-weight: 700; }
+  .tags { margin-top: 14px; display: flex; gap: 6px; }
+  .tags span { font-size: 11px; font-weight: 800; letter-spacing: .05em; padding: 2px 8px; border-radius: 5px;
+    background: rgba(176, 245, 58, .12); color: #B0F53A; border: 1px solid rgba(176, 245, 58, .35); }
+  .line { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #B0F53A; }
+</style>
+</head>
+<body>
+  <img src="../../extension/icons/128.png" alt="">
+  <div>
+    <h1>Video İndirici</h1>
+    <p>Sayfadaki videoyu bulur,<br><b>tek tıkla MP4</b> olarak indirir.</p>
+    <div class="tags"><span>HLS</span><span>MP4</span><span>WEBM</span></div>
+  </div>
+  <div class="line"></div>
+</body>
+</html>
