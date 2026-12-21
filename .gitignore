@@ -4,3 +4,5 @@ tests/fixtures/
 /dist/
 # store/shots/render.sh ara ciktilari (popup kareleri)
 store/shots/popup-*.png
+# store/video/render.sh ara kareleri
+store/video/kareler-*/

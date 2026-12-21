@@ -9,7 +9,7 @@
   body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #f1f4f8;
     background: radial-gradient(120% 90% at 85% 10%, #1f2b1a 0%, #11151c 55%, #0b0e13 100%);
     display: flex; align-items: center; gap: 26px; padding: 0 34px; box-sizing: border-box; position: relative; }
-  img { width: 112px; height: 112px; flex: none; filter: drop-shadow(0 8px 22px rgba(176, 245, 58, .25)); }
+  img { width: 104px; height: 104px; flex: none; filter: drop-shadow(0 8px 22px rgba(176, 245, 58, .25)); }
   h1 { margin: 0 0 8px; font-size: 30px; line-height: 1.05; letter-spacing: -.02em; }
   p { margin: 0; font-size: 16px; line-height: 1.35; color: #c6cdd8; }
   p b { color: #B0F53A; font-weight: 700; }
@@ -20,12 +20,19 @@
 </style>
 </head>
 <body>
-  <img src="../../extension/icons/128.png" alt="">
+  <img src="logo-256.png" alt="">
   <div>
     <h1>Yakala</h1>
-    <p>Sayfadaki videoyu bulur,<br><b>tek tıkla MP4</b> olarak indirir.</p>
+    <p id="slogan">Sayfadaki videoyu bulur,<br><b>tek tıkla MP4</b> olarak indirir.</p>
     <div class="tags"><span>HLS</span><span>MP4</span><span>WEBM</span></div>
   </div>
   <div class="line"></div>
+<script>
+  // İngilizce: tanitim.html?lang=en
+  if (new URLSearchParams(location.search).get("lang") === "en") {
+    document.documentElement.lang = "en";
+    document.getElementById("slogan").innerHTML = "Finds the video on the page,<br>saves it as <b>MP4 in one click</b>.";
+  }
+</script>
 </body>
 </html>

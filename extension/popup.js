@@ -163,7 +163,7 @@ const ui = {};
 function buildShell() {
   const header = el("header");
   const logo = el("img");
-  logo.src = "icons/128.png";
+  logo.src = "icons/logo.png"; // kenar boşluksuz logo (128.png Store kuralı gereği boşluklu)
   logo.alt = "";
   ui.count = el("span", "count", "0");
   const toggle = el("label", "switch");

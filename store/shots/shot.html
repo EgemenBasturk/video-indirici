@@ -6,6 +6,7 @@
   420x600 PNG olarak çizer (popup-<kip>.png; Chrome'un popup sınırı 600 px),
   bu sayfa onu <img> ile yerleştirir (headless'ta file:// iframe yüklenmiyor).
   Kullanım: shot.html#grup  ya da  shot.html#indirme   (store/shots/render.sh)
+  İngilizce: shot.html?lang=en#grup  (sayfa metinleri + popup-<kip>-en.png)
 -->
 <html lang="tr">
 <head>
@@ -92,7 +93,21 @@
   hill("#3d2c4a", [[0, 112], [60, 90], [120, 110], [180, 86], [256, 108]]);
   hill("#20192c", [[0, 130], [90, 118], [170, 132], [256, 120]]);
 
-  document.getElementById("popup").src = "popup-" + (location.hash.slice(1) || "grup") + ".png";
+  const en = new URLSearchParams(location.search).get("lang") === "en";
+  if (en) {
+    document.documentElement.lang = "en";
+    const set = (sel, text) => { document.querySelector(sel).textContent = text; };
+    document.querySelector(".tab").lastChild.textContent = "Nature Documentary – Episode 3";
+    document.querySelector(".url").firstChild.textContent = "documentary.example";
+    document.querySelector(".url span").textContent = "/nature/episode-3";
+    set(".brand", "documentary.example");
+    ["Home", "Nature", "Science", "Talks"].forEach((t, i) => { document.querySelectorAll(".site a")[i].textContent = t; });
+    set("h1", "Nature Documentary – Episode 3");
+    set(".meta", "52 min · Nature · Sample content");
+    set(".desc", "This page is a made-up example prepared for screenshots. A short story about sunsets over mountain " +
+      "slopes, the routes of migrating birds and the turning of the seasons.");
+  }
+  document.getElementById("popup").src = "popup-" + (location.hash.slice(1) || "grup") + (en ? "-en" : "") + ".png";
 </script>
 </body>
 </html>

@@ -4,7 +4,9 @@
   shot.html o PNG'yi yerleştirir.
   Gerçek extension/popup.js + popup.css + adscore.js çalışır; chrome.* API'leri
   nötr örnek verilerle taklit edilir (extension/dev/popup-preview.html gibi).
-  Kipler (hash): #grup → grup açık + kalite menüsü açık; #indirme → HLS ilerlemesi.
+  Kipler (hash): #grup → grup açık + kalite menüsü açık; #indirme → HLS ilerlemesi;
+  #vitrin → grup açık, menü kapalı (marquee); #video → hiçbir şey otomatik değil,
+  store/video/sahne.html durumu window.__demo ile adım adım sürer.
   Tüm başlıklar ve adresler uydurmadır (.example alan adları).
 -->
 <html lang="tr">
@@ -68,7 +70,9 @@
     const v = (h, res, bw) => ({ url: `https://media.belgesel.example/doga/s3/${h}p/index.m3u8`, bandwidth: bw,
       resolution: res, height: h, codecs: "avc1.640028,mp4a.40.2", estSize: Math.round(bw * D / 8) });
     const variants = [v(1080, "1920x1080", 4200000), v(720, "1280x720", 2200000), v(480, "854x480", 1000000)];
-    const T = "Doğa Belgeseli – Bölüm 3";
+    // Örnek başlıklar sayfa diliyle aynı olsun (?lang=en → İngilizce).
+    const EN = new URLSearchParams(location.search).get("lang") === "en";
+    const T = EN ? "Nature Documentary – Episode 3" : "Doğa Belgeseli – Bölüm 3";
     const items = [
       { url: "https://media.belgesel.example/doga/s3/master.m3u8", pageUrl: page, type: "hls", size: null, title: T,
         meta: meta({ duration: D, thumb: landscape(), width: 1920, height: 1080, isMaster: true, variants }) },
@@ -76,22 +80,28 @@
         meta: meta({ duration: D - 0.4, width: 1280, height: 720 }) },
       { url: "https://dl.belgesel.example/doga/s3-360.mp4", pageUrl: page, type: "mp4", size: 236000000, title: T,
         meta: meta({ duration: D + 0.3, width: 640, height: 360 }) },
-      { url: "https://media.konferans.example/2026/acilis/index.m3u8", pageUrl: page, type: "hls", size: null,
-        title: "Konferans Kaydı – Açılış Oturumu",
+      mode === "video" ? null : { url: "https://media.konferans.example/2026/acilis/index.m3u8", pageUrl: page, type: "hls", size: null,
+        title: EN ? "Conference Recording – Opening Session" : "Konferans Kaydı – Açılış Oturumu",
         meta: meta({ duration: 1902, thumb: stage(), width: 1280, height: 720, isMaster: true,
           variants: [{ url: "https://media.konferans.example/2026/acilis/720p.m3u8", bandwidth: 1800000, resolution: "1280x720", height: 720, estSize: Math.round(1800000 * 1902 / 8) }] }) },
       { url: "https://cdn.sehir.example/klipler/gece.webm", pageUrl: page, type: "webm", size: 41500000,
-        title: "Şehir Işıkları (kısa film)", meta: meta({ duration: 744, thumb: city(), width: 1280, height: 720 }) },
+        title: EN ? "City Lights (short film)" : "Şehir Işıkları (kısa film)", meta: meta({ duration: 744, thumb: city(), width: 1280, height: 720 }) },
       { url: "https://ads.example.net/vast/preroll-15.mp4", pageUrl: page, type: "mp4", size: 1400000,
-        title: "Tanıtım", meta: meta({ duration: 15, width: 1280, height: 720 }) }
-    ];
+        title: EN ? "Promo" : "Tanıtım", meta: meta({ duration: 15, width: 1280, height: 720 }) }
+    ].filter(Boolean);
 
     // ── chrome.* taklidi ──
-    const job = mode === "indirme"
-      ? { id: "j1", tabId: 1, url: variants[0].url, filename: "Doğa Belgeseli – Bölüm 3.mp4", running: true, done: 389, total: 626 }
+    const startJob = mode === "indirme"
+      ? { id: "j1", tabId: 1, url: variants[0].url, filename: T + ".mp4", running: true, done: 389, total: 626 }
       : null;
-    const session = { "videos:1": items, hls: job };
+    const session = { "videos:1": items, hls: startJob };
     const local = { hideAds: mode === "indirme" };
+    const listeners = [];
+    function setSession(patch) {
+      const changes = {};
+      for (const [k, val] of Object.entries(patch)) { changes[k] = { oldValue: session[k], newValue: val }; session[k] = val; }
+      listeners.forEach(fn => fn(changes));
+    }
     const pick = (store, keys) => Object.fromEntries([].concat(keys).filter(k => k in store).map(k => [k, store[k]]));
     // chrome.i18n taklidi: _locales/<dil>/messages.json eşzamanlı okunur
     // (file:// + --allow-file-access-from-files). Dil: ?lang=en, varsayılan tr.
@@ -117,17 +127,27 @@
       i18n,
       tabs: { query: async () => [{ id: 1, url: page }] },
       storage: {
-        session: { get: async k => structuredClone(pick(session, k)), onChanged: { addListener() {} } },
+        session: { get: async k => structuredClone(pick(session, k)), onChanged: { addListener: fn => listeners.push(fn) } },
         local: { get: async k => pick(local, k), set: async () => {} }
       },
       downloads: { download: async () => 1 },
-      runtime: { sendMessage: async () => ({ ok: true }) }
+      runtime: {
+        sendMessage: async m => {
+          // #video: İndir'e basınca gerçek popup.js'in beklediği iş kaydı oluşur;
+          // ilerlemeyi sahne.html __demo.progress() ile sürer.
+          if (m.target === "hls" && m.action === "start") {
+            setSession({ hls: { id: "j1", tabId: 1, url: m.url, filename: m.filename, running: true, done: 0, total: 626 } });
+          }
+          return { ok: true };
+        }
+      }
     };
 
+    let menu = null;
     function openQualityMenu(card) {
       const select = card.querySelector(".quality");
       const r = select.getBoundingClientRect();
-      const menu = document.createElement("div");
+      menu = document.createElement("div");
       menu.className = "fake-menu";
       [...select.options].forEach((o, i) => {
         const row = document.createElement("div");
@@ -142,13 +162,33 @@
       select.style.outline = "2px solid #4f7cff";
     }
 
+    // #video için dış kontrol (sahne.html aynı kökenden çağırır).
+    window.__demo = {
+      openMenu: () => openQualityMenu(document.querySelector(".card")),
+      hover(i) { [...menu.children].forEach((row, j) => row.classList.toggle("on", i === j)); },
+      menuRow: i => menu.children[i],
+      choose(i) {
+        const select = document.querySelector(".card .quality");
+        select.value = select.options[i].value;
+        select.dispatchEvent(new Event("change"));
+        select.style.outline = "";
+        menu.remove();
+        menu = null;
+      },
+      progress(done) {
+        const job = session.hls;
+        if (!job) return;
+        if (done >= job.total) setSession({ hls: { ...job, done: job.total, running: false, status: i18n.getMessage("saved") } });
+        else setSession({ hls: { ...job, done: Math.floor(done) } });
+      }
+    };
+
     // Çizim bitince kipe göre etkileşim.
     setTimeout(() => {
       const first = document.querySelector(".card");
-      if (mode === "grup") {
-        first.querySelector(".more").click();
-        openQualityMenu(first);
-      }
+      if (mode === "grup" || mode === "vitrin") first.querySelector(".more").click();
+      if (mode === "grup") openQualityMenu(first);
+      window.__ready = true;
     }, 300);
   })();
   </script>

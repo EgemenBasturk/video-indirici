@@ -38,7 +38,7 @@ Yakala, açık olan sekmede oynatılan videoları kendiliğinden bulur ve tek t�
 • Kalite seçimi: Birden fazla kalite varsa çözünürlüğü ve tahmini dosya boyutunu görerek seçersiniz.
 • MP4 çıktı: HLS parçaları yeniden kodlanmadan birleştirilir ve çoğu oynatıcıda açılan tek bir MP4 dosyası olarak kaydedilir. Ayrı ses listesi varsa sese eklenir.
 • Önizleme: Her video için küçük resim, süre ve boyut gösterilir; aynı videonun farklı kaynakları tek kartta toplanır.
-• Reklam ayıklama: Kısa ve reklam sunucusundan gelen videolar "muhtemelen reklam" olarak işaretlenir ve istenirse gizlenir.
+• Reklam ayıklama: Sayfadaki ana videoya göre çok kısa olan veya reklam sunucusundan gelen videolar "muhtemelen reklam" olarak işaretlenir ve istenirse gizlenir.
 • İlerleme ve iptal: Uzun indirmeler popup kapalıyken de sürer; ilerlemeyi görebilir ve istediğiniz an durdurabilirsiniz.
 
 GİZLİLİK
@@ -64,7 +64,7 @@ FEATURES
 • Quality selection: When several qualities are available, pick one by resolution and estimated file size.
 • MP4 output: HLS segments are joined without re-encoding and saved as a single MP4 file that opens in most players. A separate audio playlist is merged in.
 • Preview: Each video shows a thumbnail, duration and size; different sources of the same video are grouped into one card.
-• Ad filtering: Short videos and videos from ad servers are marked as "likely ad" and can be hidden.
+• Ad filtering: Videos much shorter than the main video on the page, or served from ad servers, are marked as "likely ad" and can be hidden.
 • Progress and cancel: Long downloads continue while the popup is closed; you can watch the progress and stop at any time.
 
 PRIVACY
@@ -155,6 +155,10 @@ Not: Eklenti video adreslerini yalnızca cihazda, oturum belleğinde tutar ve hi
 | `store/ekran-1-grup-kalite.png` | 1280x800 | Uydurma bir sayfa + popup: aynı videonun 3 kaynağı tek kartta, kalite menüsü açık |
 | `store/ekran-2-indirme.png` | 1280x800 | HLS indirme ilerlemesi, reklamlar gizli |
 | `store/tanitim-440x280.png` | 440x280 | Küçük tanıtım kutusu |
+| `store/marquee-1400x560.png` / `-en.png` | 1400x560 | Büyük tanıtım görseli (marquee), TR / EN |
+| `store/video/tanitim.mp4` / `tanitim-en.mp4` | 1280x720, 25 fps, 29,5 sn, sessiz | Tanıtım videosu (Store'a YouTube bağlantısı olarak eklenir; dosyayı yüklemek gerekir) |
+
+Video: `bash store/video/render.sh` (sahne: `store/video/sahne.html`, kayıt: `store/video/kaydet.mjs`).
 
 Tüm başlıklar, adresler (`*.example`) ve görseller uydurmadır; gerçek site, marka
 veya telifli içerik yoktur. Kaynak: `store/shots/` (`shot.html`,

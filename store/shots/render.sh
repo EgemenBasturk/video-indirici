@@ -19,7 +19,28 @@ shot2() { "$CHROME" --headless --disable-gpu --hide-scrollbars --allow-file-acce
     --screenshot="$DIR/$2" "file://$DIR/$1" >/dev/null 2>&1; }
 shot2 "popup-frame.html#grup" popup-grup.png
 shot2 "popup-frame.html#indirme" popup-indirme.png
+shot2 "popup-frame.html?lang=en#grup" popup-grup-en.png
+shot2 "popup-frame.html?lang=en#indirme" popup-indirme-en.png
+shot2 "popup-frame.html#vitrin" popup-vitrin.png
+shot2 "popup-frame.html?lang=en#vitrin" popup-vitrin-en.png
 # 2) 1280x800 kompozisyonlar + tanıtım kutusu
 shot "shot.html#grup"    1280 800 ekran-1-grup-kalite.png
 shot "shot.html#indirme" 1280 800 ekran-2-indirme.png
+shot "shot.html?lang=en#grup"    1280 800 ekran-1-grup-kalite-en.png
+shot "shot.html?lang=en#indirme" 1280 800 ekran-2-indirme-en.png
 shot "tanitim.html"       440 280 tanitim-440x280.png
+shot "tanitim.html?lang=en" 440 280 tanitim-440x280-en.png
+shot "marquee.html"      1400 560 marquee-1400x560.png
+shot "marquee.html?lang=en" 1400 560 marquee-1400x560-en.png
+# 3) Store alfa kanalı kabul etmiyor: varsa kaldır (RGB). PIL yoksa uyar.
+python3 - "$OUT" <<'PY' || echo "uyarı: PIL yok, alfa kontrolü atlandı" >&2
+import sys, glob, os
+from PIL import Image
+for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.png"))):
+    if os.path.basename(f).startswith("simge-"):
+        continue  # simge (ikon) şeffaf kalabilir
+    im = Image.open(f)
+    if im.mode != "RGB":
+        im.convert("RGB").save(f)
+        print("RGB'ye çevrildi:", f)
+PY
