@@ -19,7 +19,7 @@ const event = { addListener() {} };
 // rename(item): Chrome'un vereceği tam yol (çakışmada " (1)" vb.). lateName: yol
 // search'te boş kalır, yalnızca bu kadar ms sonra onChanged filename deltası ile gelir.
 // history: önceden (popup'tan doğrudan) yapılmış indirmeler.
-async function setup({ job = null, rename = item => "/Users/k/Downloads/" + item.filename, lateName = 0, history = [] } = {}) {
+async function setup({ job = null, rename = item => "/Users/k/Downloads/" + item.filename, lateName = 0, history = [], os = "linux" } = {}) {
   const store = {
     "videos:1": [{
       url: master, type: "hls", pageUrl, title: "Belgesel",
@@ -34,6 +34,7 @@ async function setup({ job = null, rename = item => "/Users/k/Downloads/" + item
   const chrome = {
     runtime: {
       id: "test", getURL: p => "chrome-extension://test/" + p,
+      getPlatformInfo: async () => ({ os }),
       onMessage: { addListener: fn => handlers.push(fn) },
       getContexts: async () => [{}],
       // background → offscreen: altyazıyı çevirip Blob adresi döndürür.
@@ -257,4 +258,26 @@ test("ad: dil yoksa kayıtlı videonun adıyla '<ad>.srt'", async () => {
   await app.askSubtitle(subNoLang, { filename: "Film.srt", videos: [mp4] });
   await app.drain();
   assert.equal(app.downloads[0].filename, "Film.v2 (1).srt");
+});
+
+// macOS: Finder VLC'ye yolu NFD verir; altyazı adı NFD yazılmazsa VLC otomatik yüklemez.
+// (Gerçek VLC 3.0.24 ile doğrulandı: NFD yol + NFC altyazı → bulamadı; NFD altyazı → buldu.)
+test("ad: macOS'ta altyazı adı NFD yazılır, video adına dokunulmaz", async () => {
+  const app = await setup({ os: "mac", job: runningJob({ filename: "Bölüm İzle - Türkçe.mp4" }) });
+  await app.askSubtitle(subTr, { filename: "Bölüm İzle - Türkçe.tr.srt" });
+  await app.save(900000);
+  await app.drain();
+  const video = app.downloads[0].filename, sub = app.downloads[1].filename;
+  assert.equal(video, "Bölüm İzle - Türkçe.mp4".normalize("NFC"));
+  assert.equal(sub, "Bölüm İzle - Türkçe.tr.srt".normalize("NFD"));
+  assert.notEqual(sub, sub.normalize("NFC"), "ad gerçekten ayrışık (NFD) olmalı");
+});
+
+test("ad: Windows'ta altyazı adı NFC kalır", async () => {
+  const app = await setup({ os: "win", job: runningJob({ filename: "Bölüm İzle - Türkçe.mp4" }),
+    rename: item => "C:\\Users\\k\\Downloads\\" + item.filename });
+  await app.askSubtitle(subTr, { filename: "Bölüm İzle - Türkçe.tr.srt" });
+  await app.save(900000);
+  await app.drain();
+  assert.equal(app.downloads[1].filename, "Bölüm İzle - Türkçe.tr.srt".normalize("NFC"));
 });

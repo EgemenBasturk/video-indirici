@@ -395,7 +395,22 @@ async function savedPathFor(message, owner, videoJob, sameVideo) {
 // Altyazı dosya adı: "<video temel adı>.<lang>.<uzantı>", dil yoksa "<ad>.<uzantı>".
 // Temel ad videonun gerçek kayıt yolundan (klasörsüz, uzantısız); yoksa popup'ın adından.
 const LANG_TAG = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i;
-function subtitleFilename({ savedPath, requested, lang, extension }) {
+// macOS'ta Finder, VLC'ye dosya yolunu NFD (ayrışık: "o"+"¨") olarak verir; VLC
+// klasördeki altyazı adlarını bayt bayt karşılaştırdığı için NFC (Chrome'un yazdığı)
+// "Bölüm.tr.srt" eşleşmez ve altyazı otomatik yüklenmez. Altyazı adını NFD yazmak
+// bunu çözer (video adı NFC kalabilir; dosya sistemi ikisini aynı dosya sayar).
+// Windows/Linux'ta yollar NFC gelir: orada dokunma.
+let platformOs;
+async function isMac() {
+  // Bilinmiyorsa (API yok/hata) NFC'de kal: en kötü ihtimalle eski davranış.
+  if (platformOs === undefined) {
+    try { platformOs = (await chrome.runtime.getPlatformInfo())?.os ?? null; }
+    catch { platformOs = null; }
+  }
+  return platformOs === "mac";
+}
+
+function subtitleFilename({ savedPath, requested, lang, extension, nfd = false }) {
   const code = LANG_TAG.test(String(lang || "")) && !/^und$/i.test(lang) ? lang : null;
   let base;
   if (savedPath) {
@@ -406,7 +421,8 @@ function subtitleFilename({ savedPath, requested, lang, extension }) {
     if (tail && (/^und$/i.test(tail[1]) || (code && tail[1].toLowerCase() === code.toLowerCase()))) base = base.slice(0, -tail[0].length);
   }
   base = base.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+|[.\s]+$/g, "") || "subtitle";
-  return base + (code ? "." + code : "") + "." + (extension || "srt");
+  const name = base + (code ? "." + code : "") + "." + (extension || "srt");
+  return nfd ? name.normalize("NFD") : name;
 }
 
 // Video sonrasında kuyruğa alınan altyazı: hata olursa kullanıcı popup'taki
@@ -748,7 +764,7 @@ async function downloadSubtitle(message) {
     // Ad videonun gerçek dosya adıyla eşleşsin (VLC/IINA otomatik yükler); aynı adlı
     // eski dosya bu videonun altyazısıdır, " (1)" eklenmesin diye üzerine yazılır.
     const savedPath = await savedPathFor(message, owner, videoJob, sameVideo);
-    const filename = subtitleFilename({ savedPath, requested: message.filename, lang: sub.lang, extension: result.extension });
+    const filename = subtitleFilename({ savedPath, requested: message.filename, lang: sub.lang, extension: result.extension, nfd: await isMac() });
     await chrome.downloads.download({url:result.url,filename,conflictAction:"overwrite"});
   } finally {
     subtitleJob = null;
