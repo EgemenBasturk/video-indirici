@@ -330,5 +330,35 @@
   "actionTitle": {
     "message": "Yakala – Video İndirici",
     "description": "Araç çubuğu ikonunun ipucu"
+  },
+  "subUnavailable": {
+    "message": "Altyazı artık bu sekmede bulunmuyor."
+  },
+  "subtitles": {
+    "message": "Altyazı",
+    "description": "Kart üzerindeki altyazı menüsünün etiketi"
+  },
+  "subtitleNone": {
+    "message": "Altyazı yok",
+    "description": "Altyazı menüsünde 'indirme' seçeneği"
+  },
+  "subtitleOnly": {
+    "message": "Yalnızca altyazıyı indir",
+    "description": "Altyazı indirme ikon butonu"
+  },
+  "subtitleN": {
+    "message": "Altyazı $value1$",
+    "description": "Adı ve dili olmayan altyazı; $1 sıra numarası",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "subtitleStarted": {
+    "message": "Altyazı indiriliyor."
+  },
+  "subtitleFailed": {
+    "message": "Altyazı indirilemedi."
   }
 }

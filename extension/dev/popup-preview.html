@@ -89,6 +89,36 @@
     ];
     const grup = location.hash === "#grup";
 
+    // ── Altyazı senaryosu (#altyazi): meta.subtitles (v1.1 sözleşmesi) ──
+    // 1) Belgesel: HLS master (tr + en, en isDefault) + aynı süreli mp4 (sayfadaki <track>,
+    //    dili yok) → tek kart, varsayılan "Türkçe" (tarayıcı dili tr).
+    // 2) Konferans: yalnızca en (isDefault) → varsayılan "English".
+    // 3) Kısa film: yalnızca dili bilinmeyen .ass dosyası → varsayılan "Altyazı yok".
+    const sub = (id, lang, name, source, url, format, isDefault) => ({ id, lang, name, source, url, format, isDefault });
+    const AD = 3125;
+    const av = (h, bw) => ({ url: `https://media.belgesel.example/s3/${h}p/index.m3u8`, bandwidth: bw, resolution: null,
+      height: h, codecs: "avc1.640028,mp4a.40.2", estSize: Math.round(bw * AD / 8) });
+    const altyaziItems = [
+      { url: "https://media.belgesel.example/s3/master.m3u8", pageUrl: "https://belgesel.example/s3", type: "hls", size: null,
+        title: "Doğa Belgeseli – Bölüm 3", meta: meta({ duration: AD, thumb: fakeThumb(25, "BELGESEL"), isMaster: true,
+          variants: [av(1080, 4200000), av(720, 2200000)],
+          subtitles: [
+            sub("s1", "tr", "Türkçe", "hls", "https://media.belgesel.example/s3/subs/tr/index.m3u8", "vtt", false),
+            sub("s2", "en", "English", "hls", "https://media.belgesel.example/s3/subs/en/index.m3u8", "vtt", true)
+          ] }) },
+      { url: "https://dl.belgesel.example/s3-720.mp4", pageUrl: "https://belgesel.example/s3", type: "mp4", size: 812000000,
+        title: "Doğa Belgeseli – Bölüm 3", meta: meta({ duration: AD - 0.4, width: 1280, height: 720,
+          subtitles: [sub("t1", null, "", "track", "https://belgesel.example/altyazi/s3-isaret.vtt", "vtt", false)] }) },
+      { url: "https://media.konferans.example/acilis/index.m3u8", pageUrl: "https://belgesel.example/s3", type: "hls", size: null,
+        title: "Konferans Kaydı – Açılış", meta: meta({ duration: 1902, thumb: fakeThumb(220, "KONFERANS"), isMaster: true,
+          variants: [{ url: "https://media.konferans.example/acilis/720p.m3u8", bandwidth: 1800000, height: 720, estSize: 428000000 }],
+          subtitles: [sub("s3", "en", "English (CC)", "file", "https://media.konferans.example/acilis/en.vtt", "vtt", true)] }) },
+      { url: "https://cdn.sehir.example/gece.webm", pageUrl: "https://belgesel.example/s3", type: "webm", size: 41500000,
+        title: "Şehir Işıkları <b>kısa</b>", meta: meta({ duration: 744, thumb: fakeThumb(160, "ŞEHİR"), width: 1280, height: 720,
+          subtitles: [sub("f1", "und", "", "file", "https://cdn.sehir.example/gece.ass", "ass", false)] }) }
+    ];
+    const altyazi = location.hash === "#altyazi";
+
     // ── chrome.* taklidi ──
     const log = (...a) => {
       let el = document.getElementById("devlog");
@@ -96,7 +126,7 @@
       el.textContent += a.join(" ") + "\n";
       console.log(...a);
     };
-    const session = { "videos:1": grup ? grupItems : items.concat(grupItems), hls: null };
+    const session = { "videos:1": altyazi ? altyaziItems : grup ? grupItems : items.concat(grupItems), hls: null };
     const local = {};
     const listeners = [];
     function setSession(patch) {
@@ -108,7 +138,7 @@
     let timer;
 
     window.chrome = {
-      i18n: {getMessage(key, values = []) {
+      i18n: {getUILanguage: () => "tr", getMessage(key, values = []) {
         if (key === "@@ui_locale") return "tr";
         const entry = messages[key];
         if (!Array.isArray(values)) values = [values];
@@ -124,6 +154,7 @@
       runtime: {
         sendMessage: async msg => {
           log("runtime.sendMessage", JSON.stringify(msg));
+          if (msg.target === "subtitle") return { ok: true };
           if (msg.target !== "hls") return { ok: false };
           // Kırmızı durum satırını göstermek için: bozuk kaynak gerçek bir indirme hatası verir.
           if (msg.action === "start" && /bozuk/.test(msg.url)) return { ok: false, error: "İndirme başlatılamadı: liste alınamadı (HTTP 410)." };
@@ -148,7 +179,7 @@
     };
 
     // Bekleyen kaydın analizi 4 sn sonra biter (kart yerinde güncellenmeli).
-    if (!grup) setTimeout(() => {
+    if (!grup && !altyazi) setTimeout(() => {
       const next = structuredClone(session["videos:1"]);
       next[3].meta = meta({ duration: 151, thumb: fakeThumb(140, "FRAGMAN"), width: 1280, height: 720 });
       setSession({ "videos:1": next });
@@ -161,6 +192,19 @@
       const rows = [...document.querySelectorAll(".source")];
       rows.find(r => r.textContent.includes("bozuk")).querySelector(".icon-btn").click();
     }, 400);
+
+    // #altyazi: belgesel grubunu açar, İndir'e basar (video + seçili altyazı mesajı);
+    // kısa filmde .ass altyazıyı seçip yalnızca altyazıyı indirir.
+    if (altyazi) setTimeout(() => {
+      const cards = [...document.querySelectorAll(".card")];
+      cards[0].querySelector(".more").click();
+      cards[0].querySelector(".download").click();
+      const film = cards.find(c => c.textContent.includes("Şehir"));
+      const select = film.querySelector(".sub-select");
+      select.value = select.options[1].value;
+      select.dispatchEvent(new Event("change"));
+      film.querySelector(".sub-row .icon-btn").click();
+    }, 500);
 
     // #demo: otomatik olarak HLS indirmesini başlatır ve reklamları gizler.
     if (location.hash === "#demo") setTimeout(() => {

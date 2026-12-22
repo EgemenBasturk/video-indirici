@@ -36,6 +36,7 @@ function inspectPlaylist(list, meta) {
     if (segment.map) parts.add(segment.map.url);
   }
   meta.partUrls = [...parts];
+  if (parsed.subtitles.length) meta.subtitles = parsed.subtitles;
   if (parsed.renditions.length) meta.renditions = parsed.renditions;
   return parsed;
 }
@@ -50,6 +51,14 @@ async function previewSegment(message, meta, signal) {
     if (audio) meta.audio = {name:audio.name, language:audio.language};
     meta.hasSeparateAudio = parsed.variants.some(v => v.hasSeparateAudio);
     meta.variants = variantList(parsed.variants, null);
+    // Altyazı listelerinin parça adreslerini öğrenerek tek tek VTT
+    // dosyalarının popup içinde bağımsız seçeneklere dönüşmesini önle.
+    for (const sub of parsed.subtitles) {
+      try {
+        const listing = await readMedia(message,sub.url,signal,true);
+        inspectPlaylist(listing,meta);
+      } catch { signal.throwIfAborted(); }
+    }
     // Küçük varyantın süresi diğer kaliteler için de yaklaşık aynıdır.
     list = await readMedia(message, meta.variants.at(-1).url, signal, true);
     meta.duration = mediaDuration(list.data);

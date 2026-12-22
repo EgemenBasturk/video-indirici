@@ -1,6 +1,13 @@
 // src özelliği göreli yolları tam adrese çevirir. Blob adresleri yalnızca
 // sayfanın içinde anlamlıdır. Gerçek ağ isteklerini worker ayrıca izler.
 function report(element) {
+  if (element.matches("track[src]")) {
+    if (["subtitles","captions"].includes(element.kind) && /^https?:/i.test(element.src)) {
+      chrome.runtime.sendMessage({kind:"subtitle", source:"track", url:element.src,
+        lang:element.srclang || null, name:element.label, isDefault:element.default});
+    }
+    return;
+  }
   if (!element.matches("video[src], video source[src]")) return;
   if (!element.getAttribute("src").trim() || !/^https?:/i.test(element.src)) return;
   chrome.runtime.sendMessage({
@@ -11,7 +18,7 @@ function report(element) {
 function scan(root) {
   // Eklenen düğüm bir oynatıcı veya oynatıcıyı içeren bir kutu olabilir.
   if (root instanceof Element) report(root);
-  root.querySelectorAll("video[src], video source[src]").forEach(report);
+  root.querySelectorAll("video[src], video source[src], track[src]").forEach(report);
 }
 
 // İlk taramadan sonra sadece değişen kısımları incelemek daha ucuzdur.
@@ -24,7 +31,7 @@ const observer = new MutationObserver(records => {
   }
 });
 observer.observe(document, {
-  subtree: true, childList: true, attributes: true, attributeFilter: ["src", "type"]
+  subtree: true, childList: true, attributes: true, attributeFilter: ["src", "type", "kind", "srclang", "label", "default"]
 });
 scan(document);
 
@@ -37,9 +44,10 @@ window.addEventListener("message", event => {
   const data = event.data;
   if (event.source !== window || !data || data.source !== "video-indirici") return;
   if (typeof data.url !== "string" || !/^https?:/i.test(data.url)) return;
-  if (!RELAY_MIMES.has(data.mime)) return;
+  const subtitle = data.kind === "subtitle" && ["text/vtt","application/x-subrip"].includes(data.mime);
+  if (!subtitle && !RELAY_MIMES.has(data.mime)) return;
   try {
-    chrome.runtime.sendMessage({ kind: "video", url: data.url, mime: data.mime })?.catch?.(() => {});
+    chrome.runtime.sendMessage({ kind: subtitle ? "subtitle" : "video", url: data.url, mime: data.mime })?.catch?.(() => {});
   } catch {
     // Eklenti yeniden yüklendiyse bağlam geçersiz olur; sessizce geç.
   }

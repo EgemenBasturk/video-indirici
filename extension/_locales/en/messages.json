@@ -330,5 +330,35 @@
   "actionTitle": {
     "message": "Yakala – Video Downloader",
     "description": "Araç çubuğu ikonunun ipucu"
+  },
+  "subUnavailable": {
+    "message": "This subtitle is no longer available in this tab."
+  },
+  "subtitles": {
+    "message": "Subtitles",
+    "description": "Label of the subtitle menu on a card"
+  },
+  "subtitleNone": {
+    "message": "No subtitles",
+    "description": "'Do not download' option in the subtitle menu"
+  },
+  "subtitleOnly": {
+    "message": "Download subtitles only",
+    "description": "Subtitle download icon button"
+  },
+  "subtitleN": {
+    "message": "Subtitle $value1$",
+    "description": "Subtitle without name or language; $1 is its number",
+    "placeholders": {
+      "value1": {
+        "content": "$1"
+      }
+    }
+  },
+  "subtitleStarted": {
+    "message": "Downloading subtitles."
+  },
+  "subtitleFailed": {
+    "message": "Could not download subtitles."
   }
 }

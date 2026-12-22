@@ -19,7 +19,7 @@ function resolveUrl(path, base) {
 function parsePlaylist(text, base) {
   const lines = text.trim().split(/\r?\n/).map(line => line.trim());
   if (lines.shift() !== "#EXTM3U") throw Error("Geçerli bir M3U8 listesi bulunamadı.");
-  const variants = [], segments = [], renditions = [];
+  const variants = [], segments = [], renditions = [], subtitles = [];
   const audioGroups = new Map();
   let map = null, rangeText = null;
   function range(text, url, previous) {
@@ -39,6 +39,13 @@ function parsePlaylist(text, base) {
       const fields = attributes(line);
       if (fields.URI && ["AUDIO","SUBTITLES"].includes(fields.TYPE)) {
         renditions.push(resolveUrl(fields.URI, base));
+      }
+      if (fields.TYPE === "SUBTITLES" && fields.URI) {
+        const url = resolveUrl(fields.URI,base);
+        if (!subtitles.some(sub => sub.url === url)) subtitles.push({
+          id:"s"+(subtitles.length+1), url, lang:fields.LANGUAGE || null,
+          name:fields.NAME || fields.LANGUAGE || "", source:"hls",format:"vtt",isDefault:fields.DEFAULT === "YES"
+        });
       }
       if (fields.TYPE === "AUDIO" && fields.URI && fields["GROUP-ID"]) {
         const group = fields["GROUP-ID"];
@@ -88,7 +95,7 @@ function parsePlaylist(text, base) {
     v.audio = audioGroups.get(v.audioGroup);
     v.hasSeparateAudio = Boolean(v.audio);
   }
-  return { variants, segments, renditions };
+  return { variants, segments, renditions, subtitles };
 }
 
 // HLS'te açık IV yoksa medya sıra numarası 16 bayta soldan sıfırla
@@ -179,7 +186,7 @@ async function request(url, signal, playlist = false, range = null) {
   }
 }
 
-async function assemble(url, signal, send, candidates = [], reportTrack = () => {}) {
+async function assemble(url, signal, send, candidates = [], reportTrack = () => {}, reportOrigin = () => {}) {
   let segments, audio;
   // Her yeni sunucu için başlık kuralı hazır olmadan fetch başlatma.
   const prepare = urls => send("hosts", { hosts: [...new Set(urls.map(u => new URL(u).hostname))] });
@@ -266,6 +273,11 @@ async function assemble(url, signal, send, candidates = [], reportTrack = () => 
       parts[i] = null;
       if (error) throw error;
       signal.throwIfAborted();
+      if (i === 0 && typeof muxjs !== "undefined") {
+        // Klasik MP4 sıfırdan başlar. WebVTT haritası ise kaynak TS saatini kullanır.
+        const origin = tsPresentationOrigin(bytes);
+        if (origin != null) reportOrigin(origin);
+      }
       schedule(i + 6);
       await output.append(bytes);
       await send("progress", { done: i + 1, total });
@@ -277,6 +289,14 @@ async function assemble(url, signal, send, candidates = [], reportTrack = () => 
   } finally {
     await output.dispose();
   }
+}
+
+function tsPresentationOrigin(bytes) {
+  try {
+    const timing = muxjs.mp2t.tools.inspect(new Uint8Array(bytes));
+    const starts = [timing?.video?.[0]?.pts,timing?.audio?.[0]?.pts].filter(Number.isFinite);
+    return starts.length ? Math.min(...starts) : null;
+  } catch { return null; }
 }
 
 // Yalnızca küçük fragman başlıkları ve Blob dilimleri saklanır.
@@ -412,11 +432,60 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   };
   // Mesaj kanalını tüm indirme boyunca açık tutmak yerine hemen yanıtla.
   reply(true);
-  let singleTrack;
-  assemble(message.url, controller.signal, send, message.candidates, type => { singleTrack = type; })
-    .then(blob => send("save", { blob: URL.createObjectURL(blob), mime: blob.type, singleTrack }))
+  let singleTrack, basePts = 0;
+  assemble(message.url, controller.signal, send, message.candidates, type => { singleTrack = type; }, pts => { basePts = pts; })
+    .then(blob => send("save", { blob: URL.createObjectURL(blob), mime: blob.type, singleTrack, basePts }))
     .catch(error => {
       controller.abort();
       return send("failure", { error: error.message }).catch(() => {});
     });
+});
+
+// Alt yazı dosyaları küçük olduğundan Blob'u data URL olarak aktarıyoruz.
+// Böylece dosya kaydı offscreen belgesinin ömrüne bağlı kalmaz.
+async function subtitleBlob(sub, prepare, signal, basePts = 0) {
+  async function read(url, playlist = false, range = null) {
+    await prepare([new URL(url).hostname]);
+    return request(url, signal, playlist, range);
+  }
+  let text;
+  if (sub.source === "hls") {
+    const list = await read(sub.url,true);
+    const {segments} = parsePlaylist(list.data,list.base);
+    if (!segments.length) throw Error("Listede parça bulunamadı.");
+    const pieces = [];
+    for (const segment of segments) {
+      let {data} = await read(segment.url,false,segment.range);
+      if (segment.key) {
+        const raw = await read(segment.key.url);
+        data = await decrypt(data,await importKey(raw.data),segment);
+      }
+      pieces.push(decodeText(new Uint8Array(data)));
+    }
+    text = mergeHlsVtt(pieces,{basePts});
+  } else {
+    text = decodeText(new Uint8Array((await read(sub.url)).data));
+  }
+  const srt = toSrt(text,{format:sub.format});
+  const original = new URL(sub.url).pathname.match(/\.(ass|ssa|ttml|dfxp|vtt|srt)$/i)?.[1].toLowerCase();
+  return {blob:new Blob([srt ?? text],{type:"text/plain;charset=utf-8"}),
+    extension:srt == null ? original || sub.format || "txt" : "srt"};
+}
+
+chrome.runtime.onMessage.addListener((message,sender,reply) => {
+  if (message.target !== "subtitleOffscreen" || sender.id !== chrome.runtime.id) return;
+  const prepare = async hosts => {
+    const result = await chrome.runtime.sendMessage({action:"subtitleHosts",hosts});
+    if (!result?.ok) throw Error(result?.error || "İndirme durduruldu.");
+  };
+  subtitleBlob(message.subtitle,prepare,new AbortController().signal,message.basePts).then(async ({blob,extension}) => {
+    const reader = new FileReader();
+    const data = new Promise((resolve,reject) => {
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+    });
+    reader.readAsDataURL(blob);
+    reply({ok:true,url:await data,extension});
+  }).catch(error => reply({ok:false,error:error.message}));
+  return true;
 });

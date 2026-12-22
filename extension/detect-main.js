@@ -15,7 +15,7 @@
   const SOURCE = "video-indirici";
   const MAX_BYTES = 2 * 1024 * 1024; // Content-Length bundan büyükse bakma.
   const PEEK_BYTES = 2048;           // Gövdeden en fazla bu kadar oku.
-  const MIMES = { hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml" };
+  const MIMES = { vtt:"text/vtt", srt:"application/x-subrip", hls: "application/vnd.apple.mpegurl", dash: "application/dash+xml" };
 
   const found = new Map(); // url -> mime (aynı URL bir kez gönderilir)
 
@@ -23,6 +23,8 @@
   function classify(text) {
     if (typeof text !== "string" || !text) return null;
     const head = text.replace(/^\uFEFF/, "").trimStart().slice(0, 200);
+    if (/^WEBVTT(?:\s|$)/.test(head)) return "vtt";
+    if (/^\d+\r?\n\d\d:\d\d:\d\d,\d{3} -->/.test(head)) return "srt";
     if (head.startsWith("#EXTM3U")) return "hls";
     // MPD'den önce <?xml ...?> ve yorum satırları olabilir; biraz daha geniş bak.
     if (text.slice(0, 1024).includes("<MPD")) return "dash";
@@ -71,7 +73,7 @@
 
   function announce(url, mime) {
     try {
-      win.postMessage({ source: SOURCE, url, mime }, "*");
+      win.postMessage({ source: SOURCE, url, mime, ...([MIMES.vtt,MIMES.srt].includes(mime) ? {kind:"subtitle"} : {}) }, "*");
     } catch {}
   }
 

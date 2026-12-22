@@ -124,14 +124,79 @@ function visibleCount(list) {
   return list.filter(item => !item.meta?.parent).length;
 }
 
+function subtitleFormat(url, mime) {
+  const byMime = {"text/vtt":"vtt", "application/x-subrip":"srt", "text/srt":"srt","application/ttml+xml":"ttml"};
+  const ext = bareUrl(url).match(/\.(vtt|srt|ass|ssa|ttml|dfxp)$/i)?.[1].toLowerCase();
+  return byMime[normalizeMime(mime)] || ({ssa:"ass",dfxp:"ttml"})[ext] || ext || null;
+}
+
+function subtitleName(lang) {
+  if (!lang) return "";
+  try {
+    const name = new Intl.DisplayNames([lang],{type:"language"}).of(lang);
+    return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
+  } catch { return lang; }
+}
+
+function guessLang(url) {
+  const aliases = {tr:"tr",tur:"tr",turkish:"tr","türkçe":"tr",en:"en",eng:"en",english:"en",
+    de:"de",deu:"de",german:"de",fr:"fr",fra:"fr",french:"fr",es:"es",spa:"es",spanish:"es"};
+  const address = new URL(url);
+  let text = address.pathname + " " + address.search;
+  try { text = decodeURIComponent(text); } catch {}
+  return text.toLowerCase().split(/[^a-züç]+/).map(token => aliases[token]).find(Boolean) || null;
+}
+
+function attachSubtitles(list,pool) {
+  // Master'ın kendisine ait seçeneklerini koru. Dosya havuzunu en uzun
+  // ana videoya bağla, süreler sonradan öğrenilirse sahipliği yeniden hesapla.
+  const owners = list.filter(v => !v.meta?.parent && (v.meta?.isMaster || ["mp4","webm"].includes(v.type)));
+  owners.sort((a,b) => (b.meta?.duration || 0) - (a.meta?.duration || 0));
+  for (const item of list) {
+    if (!item.meta) continue;
+    const subs = (item.meta.subtitles || []).filter(s => s.source === "hls");
+    if (item === owners[0]) {
+      for (const sub of pool) if (!subs.some(s => s.url === sub.url)) subs.push(sub);
+    }
+    item.meta.subtitles = subs;
+  }
+}
+
+function observeSubtitle(tabId,url,format,details = {}) {
+  if (tabId < 0 || typeof url !== "string" || !/^https?:\/\//i.test(url) || unsupported(url)) return;
+  enqueue(async () => {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab || unsupported(tab.url)) return;
+    const key = tabKey(tabId), poolKey = "subs:"+tabId, partKey = "parts:"+tabId;
+    const stored = await session.get([key,poolKey,partKey]);
+    const parts = new Set(stored[partKey]);
+    if (parts.has(url) || parts.has(bareUrl(url))) return;
+    const pool = stored[poolKey] || [];
+    const old = pool.find(s => s.url === url);
+    const lang = details.lang || old?.lang || guessLang(url);
+    const sub = {id:old?.id || crypto.randomUUID(), url, lang, format:format || old?.format || null,
+      name:details.name || old?.name || subtitleName(lang), source:details.source === "track" ? "track" : old?.source || "file",
+      isDefault:details.source === "track" ? !!details.isDefault : !!old?.isDefault};
+    if (old) Object.assign(old,sub); else pool.push(sub);
+    const list = (stored[key] || []).filter(v => v.url !== url);
+    attachSubtitles(list,pool);
+    await session.set({[key]:list,[poolKey]:pool});
+    await badge(tabId,visibleCount(list));
+  });
+}
+
 function observe(tabId, url, contentType, size) {
+  const format = subtitleFormat(url,contentType);
+  if (format) return observeSubtitle(tabId,url,format);
   if (tabId < 0 || unsupported(url) || !isVideoUrl(url, contentType)) return;
   enqueue(async () => {
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab || unsupported(tab.url)) return; // İstek işlenirken sekme kapanmış olabilir.
     const key = tabKey(tabId);
     const partKey = "parts:" + tabId;
-    const stored = await session.get([key, partKey]);
+    const stored = await session.get([key, partKey, "subs:"+tabId]);
+    const pool = stored["subs:"+tabId] || [];
+    if (pool.some(sub => sub.url === url)) return;
     const list = stored[key] || [];
     const known = new Set(stored[partKey]);
     const item = list.find(entry => entry.url === url);
@@ -167,6 +232,7 @@ function observe(tabId, url, contentType, size) {
       // İmzalı URL'leri loglara yazmadan tespiti izleyebiliriz.
       console.info("Video bulundu", { tabId, type, count: list.length });
     }
+    attachSubtitles(list,pool);
     await session.set({ [key]: list });
     if (!item) scheduleAnalysis(key, list.at(-1));
     else if (item.meta?.status === "pending") scheduleAnalysis(key, item);
@@ -194,6 +260,9 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
 
 chrome.runtime.onMessage.addListener((message, sender) => {
   // Sekme kimliği sayfadan değil Chrome'un verdiği göndericiden gelir.
+  if (!unsupported(sender.url) && message?.kind === "subtitle" && sender.tab && typeof message.url === "string") {
+    observeSubtitle(sender.tab.id,message.url,subtitleFormat(message.url,message.mime),message);
+  }
   if (!unsupported(sender.url) && message?.kind === "video" && sender.tab && typeof message.url === "string") {
     observe(sender.tab.id, message.url, message.mime);
   }
@@ -201,7 +270,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 async function clearTab(id) {
   forgetQueued(tabKey(id));
-  await session.remove([tabKey(id), "parts:" + id]);
+  await session.remove([tabKey(id), "parts:" + id, "subs:" + id]);
   await badge(id, 0).catch(() => {}); // Kapanan sekmenin rozeti zaten yoktur.
 }
 
@@ -257,17 +326,32 @@ async function prepareHosts(job, hosts, id = ruleId) {
   else job.hosts = domains;
 }
 
-async function finish(job, status) {
+// Video sonrasında kuyruğa alınan altyazı: hata olursa kullanıcı popup'taki
+// iş satırında görsün (eskiden yalnızca konsola gidiyordu).
+function queueSubtitle(message) {
+  serializeHls(() => downloadSubtitle(message)).catch(async error => {
+    console.error("Altyazı", error);
+    const job = await getJob();
+    if (job) await putJob({ ...job, status: [job.status, chrome.i18n.getMessage("subtitleFailed") || "Altyazı indirilemedi.",
+      userMessage(error.message)].filter(Boolean).join(" · ") });
+  });
+}
+
+// cancelled: kullanıcı videoyu iptal ettiyse bekleyen altyazılar da bırakılır.
+// Hata ile bittiyse altyazılar yine iner (başlangıç zamanı bilinmediği için basePts=0).
+async function finish(job, status, { cancelled = false } = {}) {
+  const { pendingSubtitles = [], ...rest } = job;
   // Belge kapanınca Blob adresleri ve devam eden istekler de bırakılır.
   // Chrome dosyayı yazarken belgeyi erken kapatmamak gerekir.
   try {
     await removeHeaders();
   } finally {
     await chrome.offscreen.closeDocument().catch(() => {});
-    await putJob({ ...job, hosts: [], running: false, status:userMessage(status) });
+    await putJob({ ...rest, hosts: [], running: false, status:userMessage(status) });
     paused = false;
     pump();
   }
+  if (!cancelled) for (const pending of pendingSubtitles) queueSubtitle(pending);
 }
 
 async function startJob(message) {
@@ -322,7 +406,7 @@ async function handleHls(message) {
     case "cancel":
       if (job.downloadId != null) await chrome.downloads.cancel(job.downloadId);
       else await chrome.runtime.sendMessage({ target: "offscreen", action: "stop" }).catch(() => {});
-      return finish(job, "İptal edildi.");
+      return finish(job, "İptal edildi.", { cancelled: true });
     case "save": {
       // Artık yalnızca yerel Blob okunacak, CDN başlıkları gerekmiyor.
       await removeHeaders();
@@ -330,7 +414,12 @@ async function handleHls(message) {
       const fallback = message.mime === "video/mp2t";
       const filename = job.filename.replace(/\.(ts|mp4)$/i, "") + (fallback ? ".ts" : ".mp4");
       const downloadId = await chrome.downloads.download({ url: message.blob, filename });
-      return putJob({ ...job, downloadId, filename, fallback, singleTrack: message.singleTrack ?? null, recovering: false });
+      const { pendingSubtitles = [], ...rest } = job;
+      await putJob({ ...rest, downloadId, filename, fallback, basePts:fallback ? 0 : message.basePts ?? 0, singleTrack: message.singleTrack ?? null, recovering: false });
+      // Video sürerken istenen altyazılar artık doğru başlangıç zamanıyla (basePts) inebilir.
+      // Bu kuyruğun içindeyiz; altyazıları sıranın sonuna ekle ki bu iş önce bitsin.
+      for (const pending of pendingSubtitles) queueSubtitle(pending);
+      return;
     }
   }
 }
@@ -491,7 +580,11 @@ async function runAnalysis(id, task) {
       }
       const kept = list.filter(v => !known.has(v.url) && !known.has(bareUrl(v.url)));
       groupVariants(kept);
-      await session.set({ [key]: kept, [partKey]: [...known] });
+      const poolKey = "subs:"+tabId;
+      const pool = ((await session.get(poolKey))[poolKey] || []).filter(sub =>
+        !known.has(sub.url) && !known.has(bareUrl(sub.url)));
+      attachSubtitles(kept,pool);
+      await session.set({ [key]: kept, [partKey]: [...known], [poolKey]:pool });
       await badge(tabId,visibleCount(kept));
     }
   });
@@ -520,7 +613,7 @@ serializeHls(async () => {
     await navigator.storage.getDirectory().then(root => root.removeEntry("hls-backup.ts"))
       .catch(error => { if (error.name !== "NotFoundError") console.warn(error); });
   }
-  await dnr.updateSessionRules({ removeRuleIds: slots });
+  await dnr.updateSessionRules({ removeRuleIds: [...slots, 401] });
   if (job?.running) {
     const contexts = await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] });
     if (!contexts.length) await finish(job, "İndirme belgesi kapandı. Tekrar deneyin.");
@@ -535,4 +628,59 @@ serializeHls(async () => {
     }
   }
   pump();
+});
+
+// Başlık kuralları aynı CDN üzerinde çakışabileceğinden alt yazının ağ
+// işlemini indirme komutlarıyla sırala ve analizler bitince başlat.
+let subtitleJob;
+async function downloadSubtitle(message) {
+  const list = (await session.get(tabKey(message.tabId)))[tabKey(message.tabId)] || [];
+  const owner = list.find(v => v.meta?.subtitles?.some(sub => sub.url === message.subtitle?.url));
+  const sub = owner?.meta.subtitles.find(s => s.url === message.subtitle.url);
+  if (!sub) throw Error(chrome.i18n.getMessage("subUnavailable"));
+  const videoJob = await getJob();
+  if (videoJob?.running && videoJob.pageUrl !== owner.pageUrl) throw Error(userMessage("Önce devam eden HLS indirmesini bitirin."));
+  const sameVideo = videoJob?.tabId === message.tabId && (videoJob.url === owner.url ||
+    owner.meta.variants?.some(v => v.url === videoJob.url));
+  // HLS altyazısının zamanları videonun ilk karesine (basePts) göre hizalanır.
+  // Video hâlâ iniyorsa bu değer henüz yok: isteği işe ekle, video kaydedilince inecek.
+  if (sameVideo && videoJob.running && videoJob.basePts === undefined) {
+    const pendingSubtitles = (videoJob.pendingSubtitles || []).filter(p => p.subtitle?.url !== message.subtitle.url);
+    await putJob({ ...videoJob, pendingSubtitles: [...pendingSubtitles, message] });
+    return;
+  }
+  paused = true;
+  try {
+    await Promise.allSettled([...running.values()].map(task => task.promise));
+    subtitleJob = {pageUrl:owner.pageUrl,hosts:[]};
+    await ensureDocument();
+    const basePts = sameVideo ? videoJob.basePts ?? 0 : 0;
+    const result = await chrome.runtime.sendMessage({target:"subtitleOffscreen",subtitle:sub,basePts});
+    if (!result?.ok) throw Error(userMessage(result?.error || "İndirme durduruldu."));
+    const filename = String(message.filename || "subtitle.srt").replace(/[\\/:*?"<>|\x00-\x1f]/g,"_")
+      .replace(/^\.+/,"").replace(/\.srt$/i,"") + "." + result.extension;
+    await chrome.downloads.download({url:result.url,filename});
+  } finally {
+    subtitleJob = null;
+    try { await dnr.updateSessionRules({removeRuleIds:[401]}); }
+    finally {
+      if (!videoJob?.running) {
+        await chrome.offscreen.closeDocument().catch(() => {});
+        paused = false;
+        pump();
+      }
+    }
+  }
+}
+
+chrome.runtime.onMessage.addListener((message,sender,reply) => {
+  if (sender.id !== chrome.runtime.id) return;
+  let work;
+  if (message.target === "subtitle" && message.action === "download" && sender.url === chrome.runtime.getURL("popup.html")) {
+    work = serializeHls(() => downloadSubtitle(message));
+  } else if (message.action === "subtitleHosts" && subtitleJob && sender.url === chrome.runtime.getURL("offscreen.html")) {
+    work = prepareHosts(subtitleJob,message.hosts,401);
+  } else return;
+  work.then(() => reply({ok:true}),error => reply({ok:false,error:userMessage(error.message)}));
+  return true;
 });

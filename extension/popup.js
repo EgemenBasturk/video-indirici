@@ -248,6 +248,82 @@ async function download(item, title) {
   }
 }
 
+// ─── Altyazı (v1.1) ─────────────────────────────────────────────────────────
+// Grubun altyazıları: ana kaynağınkiler önce, URL'ye göre tekil.
+function subtitlesOf(group) {
+  const seen = new Set();
+  const list = [];
+  for (const member of group.members) {
+    const subs = Array.isArray(member.meta?.subtitles) ? member.meta.subtitles : [];
+    for (const sub of subs) {
+      if (!sub || typeof sub.url !== "string" || !/^https?:/i.test(sub.url) || seen.has(sub.url)) continue;
+      seen.add(sub.url);
+      list.push(sub);
+    }
+  }
+  return list;
+}
+
+// Dilin kendi dilindeki adı. subtitles.js yüklüyse onun langLabel'ı, yoksa Intl.
+function languageName(code) {
+  if (typeof langLabel === "function") return langLabel(code);
+  const tag = String(code || "").trim();
+  if (!tag || /^und$/i.test(tag)) return null;
+  try {
+    const name = new Intl.DisplayNames([tag], { type: "language", fallback: "none" }).of(tag);
+    return name ? name.charAt(0).toLocaleUpperCase(tag) + name.slice(1) : null;
+  } catch {
+    return null;
+  }
+}
+
+function subtitleName(sub, index) {
+  const name = typeof sub.name === "string" ? sub.name.trim() : "";
+  const label = name || languageName(sub.lang) || msg("subtitleN", [index + 1]);
+  // ASS/TTML SRT'ye çevrilmeden kaydedilir; biçimi belli olsun.
+  return ["ass", "ttml"].includes(sub.format) ? label + " (" + sub.format.toUpperCase() + ")" : label;
+}
+
+const baseLang = code => String(code || "").toLowerCase().split(/[-_]/)[0];
+
+// Varsayılan: tarayıcı diline uyan > isDefault > yok.
+function defaultSubtitle(list) {
+  const ui = baseLang(chrome.i18n.getUILanguage?.() || navigator.language);
+  return list.find(s => ui && baseLang(s.lang) === ui) || list.find(s => s.isDefault === true) || null;
+}
+
+// Kartın seçimi: kullanıcı seçmediyse (undefined) varsayılan; "" = yok.
+function selectedSubtitle(c) {
+  const list = c.subs || [];
+  if (c.subChoice === undefined) return defaultSubtitle(list);
+  return list.find(s => s.url === c.subChoice) || null;
+}
+
+// "<video adı>.<lang|und>.srt" (ASS/TTML kendi uzantısıyla)
+function subtitleFileName(title, sub) {
+  const base = fileName(title, "x").slice(0, -2);
+  const lang = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(String(sub.lang || "")) ? sub.lang : "und";
+  const ext = sub.format === "ass" ? "ass" : sub.format === "ttml" ? "ttml" : "srt";
+  return base + "." + lang + "." + ext;
+}
+
+// quiet: video ile birlikte gönderilirken yalnızca hata gösterilir.
+async function downloadSubtitle(sub, title, quiet = false) {
+  const subtitle = {
+    id: sub.id ?? null, lang: sub.lang ?? null, name: sub.name ?? null, source: sub.source ?? null,
+    url: sub.url, format: sub.format ?? null, isDefault: sub.isDefault === true
+  };
+  try {
+    const result = await chrome.runtime.sendMessage({
+      target: "subtitle", action: "download", tabId, subtitle, filename: subtitleFileName(title, sub)
+    });
+    if (!result?.ok) setStatus(result?.error || msg("subtitleFailed"), true);
+    else if (!quiet) setStatus(msg("subtitleStarted"));
+  } catch {
+    setStatus(msg("unavailable"), true);
+  }
+}
+
 async function copyUrl(item) {
   try {
     await navigator.clipboard.writeText(selectedUrl(item));
@@ -337,6 +413,18 @@ function createCard() {
   c.quality.setAttribute("aria-label", msg("quality"));
   c.variantKey = "";
 
+  // Altyazı: "CC" etiketi + menü + yalnızca altyazıyı indir.
+  c.subRow = el("div", "sub-row");
+  c.subRow.hidden = true;
+  const cc = el("span", "cc", "CC");
+  cc.title = msg("subtitles");
+  cc.setAttribute("aria-hidden", "true");
+  c.subSelect = el("select", "sub-select");
+  c.subSelect.setAttribute("aria-label", msg("subtitles"));
+  c.subGet = iconButton("download", msg("subtitleOnly"));
+  c.subRow.append(cc, c.subSelect, c.subGet);
+  c.subsKey = "";
+
   c.info = el("div", "info");
   c.note = el("div", "note");
 
@@ -347,13 +435,27 @@ function createCard() {
   c.sources = el("ul", "sources");
   c.sources.hidden = true;
 
-  body.append(top, titleRow, c.quality, c.note, actions);
+  body.append(top, titleRow, c.quality, c.subRow, c.note, actions);
   // Kaynak satırları kartın tam genişliğinde, önizlemenin altında.
   c.root.append(c.thumb, body, c.sources);
 
   // Olaylar her zaman en güncel ana kaydı kullanır (c.item).
   c.copy.onclick = () => copyUrl(c.item);
-  c.download.onclick = () => download(c.item, titleOf(c));
+  c.download.onclick = async () => {
+    // Seçimi tıklama anında al: indirme sürerken menü değişse de bu indirme etkilenmez.
+    const sub = selectedSubtitle(c);
+    const title = titleOf(c);
+    await download(c.item, title);
+    if (sub) await downloadSubtitle(sub, title, true);
+  };
+  c.subSelect.onchange = () => {
+    c.subChoice = c.subSelect.value;
+    updateCard(c, c.group, c.ad);
+  };
+  c.subGet.onclick = () => {
+    const sub = selectedSubtitle(c);
+    if (sub) downloadSubtitle(sub, titleOf(c));
+  };
   c.more.onclick = () => {
     c.expanded = !c.expanded;
     updateCard(c, c.group, c.ad);
@@ -470,6 +572,24 @@ function updateCard(c, group, ad) {
   }
   c.quality.hidden = variants.length === 0;
   if (chosen) c.quality.value = chosen.url;
+
+  // Altyazı menüsü: seçenekler yalnızca liste değişince yeniden kurulur.
+  c.subs = subtitlesOf(group);
+  const subsKey = c.subs.map(s => s.url + "|" + s.name + "|" + s.lang).join(" ");
+  if (subsKey !== c.subsKey) {
+    c.subsKey = subsKey;
+    const none = el("option", null, msg("subtitleNone"));
+    none.value = "";
+    c.subSelect.replaceChildren(none, ...c.subs.map((sub, i) => {
+      const option = el("option", null, subtitleName(sub, i));
+      option.value = sub.url;
+      return option;
+    }));
+  }
+  c.subRow.hidden = c.subs.length === 0;
+  const sub = selectedSubtitle(c);
+  c.subSelect.value = sub ? sub.url : "";
+  c.subGet.disabled = !sub;
 
   // Boyut + çözünürlük satırı.
   const parts = [];
