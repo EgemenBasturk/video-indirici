@@ -468,7 +468,10 @@ async function subtitleBlob(sub, prepare, signal, basePts = 0) {
   }
   const srt = toSrt(text,{format:sub.format});
   const original = new URL(sub.url).pathname.match(/\.(ass|ssa|ttml|dfxp|vtt|srt)$/i)?.[1].toLowerCase();
-  return {blob:new Blob([srt ?? text],{type:"text/plain;charset=utf-8"}),
+  // "text/plain" verilirse Chrome (özellikle macOS) uzantıyı .txt yapar ve
+  // oynatıcılar altyazıyı tanımaz. octet-stream'de verdiğimiz ad (.srt/.ass) korunur.
+  // SRT'nin başına UTF-8 BOM: bazı oynatıcılar (eski VLC/Windows) Türkçe harfleri ancak böyle doğru okur.
+  return {blob:new Blob(srt == null ? [text] : ["\uFEFF", srt],{type:"application/octet-stream"}),
     extension:srt == null ? original || sub.format || "txt" : "srt"};
 }
 

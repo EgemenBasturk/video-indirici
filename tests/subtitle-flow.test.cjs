@@ -96,7 +96,10 @@ test("fmp4-split master → TR/EN → zaman eşlemeli UTF-8 SRT", {
   assert.equal(app.rules.size,0);
   const file=app.downloads[0];
   assert.equal(file.filename,"Test.tr.srt");
+  // text/plain olursa Chrome macOS'ta uzantıyı .txt yapıyor ve VLC altyazıyı görmüyor.
+  assert.match(file.url,/^data:application\/octet-stream;/);
   const text=Buffer.from(file.url.split(",")[1],"base64").toString("utf8");
+  assert.equal(text.charCodeAt(0),0xFEFF,"SRT UTF-8 BOM ile başlamalı");
   const get=async url=>(await fetch(url,{headers:{Referer:pageUrl}})).text();
   const playlist=await get(tr.url);
   const first=new URL(playlist.split(/\r?\n/).find(s=>s && !s.startsWith("#")),tr.url);
