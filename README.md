@@ -16,6 +16,11 @@ indirir ve yeniden kodlamadan tek bir **MP4** dosyası olarak kaydeder.
 - **MP4 çıktı:** HLS parçaları ve ayrı ses listesi tek bir MP4'te birleştirilir.
 - **Önizleme:** Küçük resim, süre ve boyut. Aynı videonun farklı kaynakları tek
   kartta toplanır.
+- **Altyazı:** Sayfadaki altyazılar (HLS, dosya, `<track>`) videoyla
+  senkron **.srt** olarak iner. Dosya adı videonunkiyle otomatik eşleşir
+  (`Bölüm 3 (1).mp4` → `Bölüm 3 (1).tr.srt`; dil bilinmiyorsa `Bölüm 3 (1).srt`),
+  böylece VLC/IINA altyazıyı kendiliğinden yükler. Aynı adlı eski altyazının
+  üzerine yazılır.
 - **Reklam ayıklama:** Muhtemel reklamlar işaretlenir, istenirse gizlenir.
 - **Gizlilik:** Hiçbir veri toplanmaz ya da gönderilmez. Ayrıntılar:
   [PRIVACY.md](PRIVACY.md).
@@ -43,6 +48,10 @@ Chrome 116 veya üstü gerekir.
 - **YouTube**'da çalışmaz.
 - DASH akışları için şimdilik yalnızca adres kopyalanabilir.
 - Canlı yayınlarda yalnızca o an listede olan bölüm alınır.
+- Altyazı videoyla aynı ada sahip olur ama **klasörü** izlemez: Chrome'da
+  "Her dosyanın nereye kaydedileceğini sor" açıksa ve video başka bir klasöre
+  kaydedildiyse altyazı İndirilenler klasörüne iner (Chrome sınırı); elle
+  videonun yanına taşıyın.
 
 > Yalnızca indirme hakkınız olan içerikleri indirin. Sitelerin kullanım
 > koşullarına ve telif haklarına uymak kullanıcının sorumluluğundadır.
@@ -80,6 +89,11 @@ No data is collected or sent anywhere ([privacy policy](PRIVACY.md)).
 
 **Install:** Chrome Web Store link _(coming soon)_, or load the `extension/`
 folder via `chrome://extensions` → Developer mode → *Load unpacked*.
+
+**Subtitles** download as synced .srt files named after the saved video
+(`Episode 3 (1).mp4` → `Episode 3 (1).en.srt`), so VLC/IINA load them
+automatically. Limit: if Chrome asks where to save and you pick another folder,
+the subtitle still goes to the Downloads folder.
 
 **Not supported:** DRM-protected content (no bypassing), YouTube.
 Only download content you have the right to download.

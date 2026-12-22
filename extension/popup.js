@@ -221,6 +221,11 @@ async function command(action, fields) {
   }
 }
 
+// Kartın indirilebilecek tüm video adresleri (seçili kalite önce).
+function videoUrls(c) {
+  return [selectedUrl(c.item), c.item.url, ...(c.group?.members || []).map(m => m.url)];
+}
+
 function selectedUrl(item) {
   const variants = variantsOf(item);
   if (!variants.length) return item.url;
@@ -299,23 +304,27 @@ function selectedSubtitle(c) {
   return list.find(s => s.url === c.subChoice) || null;
 }
 
-// "<video adı>.<lang|und>.srt" (ASS/TTML kendi uzantısıyla)
+// "<video adı>.<lang>.srt", dil yoksa "<video adı>.srt" (ASS/TTML kendi uzantısıyla).
+// Video gerçekten kaydedildiyse background bu adı Chrome'un verdiği dosya adıyla değiştirir.
 function subtitleFileName(title, sub) {
   const base = fileName(title, "x").slice(0, -2);
-  const lang = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(String(sub.lang || "")) ? sub.lang : "und";
+  const lang = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(String(sub.lang || "")) && !/^und$/i.test(sub.lang) ? sub.lang : null;
   const ext = sub.format === "ass" ? "ass" : sub.format === "ttml" ? "ttml" : "srt";
-  return base + "." + lang + "." + ext;
+  return base + (lang ? "." + lang : "") + "." + ext;
 }
 
 // quiet: video ile birlikte gönderilirken yalnızca hata gösterilir.
-async function downloadSubtitle(sub, title, quiet = false) {
+// videos: kartın video adresleri; background doğrudan indirilmiş mp4/webm'nin
+// kayıt adını bunlarla chrome.downloads geçmişinde arar.
+async function downloadSubtitle(sub, title, quiet = false, videos = []) {
   const subtitle = {
     id: sub.id ?? null, lang: sub.lang ?? null, name: sub.name ?? null, source: sub.source ?? null,
     url: sub.url, format: sub.format ?? null, isDefault: sub.isDefault === true
   };
   try {
     const result = await chrome.runtime.sendMessage({
-      target: "subtitle", action: "download", tabId, subtitle, filename: subtitleFileName(title, sub)
+      target: "subtitle", action: "download", tabId, subtitle, filename: subtitleFileName(title, sub),
+      videos: [...new Set(videos.filter(u => typeof u === "string"))]
     });
     if (!result?.ok) setStatus(result?.error || msg("subtitleFailed"), true);
     else if (!quiet) setStatus(msg("subtitleStarted"));
@@ -446,7 +455,7 @@ function createCard() {
     const sub = selectedSubtitle(c);
     const title = titleOf(c);
     await download(c.item, title);
-    if (sub) await downloadSubtitle(sub, title, true);
+    if (sub) await downloadSubtitle(sub, title, true, videoUrls(c));
   };
   c.subSelect.onchange = () => {
     c.subChoice = c.subSelect.value;
@@ -454,7 +463,7 @@ function createCard() {
   };
   c.subGet.onclick = () => {
     const sub = selectedSubtitle(c);
-    if (sub) downloadSubtitle(sub, titleOf(c));
+    if (sub) downloadSubtitle(sub, titleOf(c), false, videoUrls(c));
   };
   c.more.onclick = () => {
     c.expanded = !c.expanded;

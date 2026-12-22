@@ -16,7 +16,10 @@ const subEn = { id: "s2", lang: "en", name: "English", source: "hls", url: "http
 const event = { addListener() {} };
 
 // Sahte chrome ile background.js'i yükler. store: chrome.storage.session içeriği.
-async function setup({ job = null } = {}) {
+// rename(item): Chrome'un vereceği tam yol (çakışmada " (1)" vb.). lateName: yol
+// search'te boş kalır, yalnızca bu kadar ms sonra onChanged filename deltası ile gelir.
+// history: önceden (popup'tan doğrudan) yapılmış indirmeler.
+async function setup({ job = null, rename = item => "/Users/k/Downloads/" + item.filename, lateName = 0, history = [] } = {}) {
   const store = {
     "videos:1": [{
       url: master, type: "hls", pageUrl, title: "Belgesel",
@@ -24,7 +27,8 @@ async function setup({ job = null } = {}) {
     }],
     hls: job
   };
-  const handlers = [], downloads = [], offscreenCalls = [], closed = [];
+  const handlers = [], downloads = [], offscreenCalls = [], closed = [], changed = [];
+  const records = history.map((h, i) => ({ id: 100 + i, state: "complete", exists: true, startTime: "2026-12-22T10:00:0" + i + "Z", ...h }));
   const pick = keys => keys == null ? structuredClone(store)
     : Object.fromEntries([].concat(keys).filter(k => k in store).map(k => [k, structuredClone(store[k])]));
   const chrome = {
@@ -44,7 +48,20 @@ async function setup({ job = null } = {}) {
     offscreen: { createDocument: async () => {}, closeDocument: async () => { closed.push(true); } },
     tabs: { get: async () => ({ url: pageUrl }), onUpdated: event, onRemoved: event },
     action: { setBadgeText: async () => {} },
-    downloads: { onChanged: event, cancel: async () => {}, download: async item => { downloads.push(item); return downloads.length; } },
+    downloads: {
+      onChanged: { addListener: fn => changed.push(fn) }, cancel: async () => {},
+      download: async item => {
+        downloads.push(item);
+        const record = { id: downloads.length, url: item.url, state: "in_progress", exists: true, filename: "", startTime: new Date().toISOString() };
+        records.push(record);
+        const path = rename(item);
+        if (!lateName) record.filename = path;
+        else setTimeout(() => { record.filename = path; changed.forEach(fn => fn({ id: record.id, filename: { previous: "", current: path } })); }, lateName);
+        return record.id;
+      },
+      search: async q => records.filter(r => (q.id == null || r.id === q.id) && (q.url == null || r.url === q.url))
+        .sort((a, b) => String(b.startTime).localeCompare(String(a.startTime))).slice(0, q.limit ?? Infinity).map(r => ({ ...r }))
+    },
     storage: { session: {
       get: async keys => pick(keys),
       set: async data => { Object.assign(store, structuredClone(data)); },
@@ -71,10 +88,11 @@ async function setup({ job = null } = {}) {
       if (!answered) resolve(undefined);
     });
   }
-  const askSubtitle = sub => send({ target: "subtitle", action: "download", tabId: 1, subtitle: sub, filename: "Belgesel." + sub.lang + ".srt" }, "popup.html");
+  const askSubtitle = (sub, extra = {}) => send({ target: "subtitle", action: "download", tabId: 1, subtitle: sub,
+    filename: "Belgesel" + (sub.lang ? "." + sub.lang : "") + ".srt", ...extra }, "popup.html");
   const save = basePts => send({ target: "hls", action: "save", id: "j1", blob: "blob:video", mime: "video/mp4", basePts }, "offscreen.html");
   await drain(); // açılıştaki kuyruk görevi
-  return { store, downloads, offscreenCalls, closed, askSubtitle, save, send, drain };
+  return { store, downloads, offscreenCalls, closed, askSubtitle, save, send, drain, records };
 }
 
 const runningJob = (extra = {}) => ({ id: "j1", tabId: 1, url: variant, pageUrl, title: "Belgesel",
@@ -172,4 +190,71 @@ test("(6) video başarısız olursa bekleyen altyazı yine iner (basePts=0)", as
   assert.equal(app.offscreenCalls.length, 1);
   assert.equal(app.offscreenCalls[0].basePts, 0);
   assert.equal(app.store.hls.pendingSubtitles, undefined);
+});
+
+// ─── Altyazı adı = videonun gerçek kayıt adı ───
+const mp4 = "https://cdn.example/s3/film.mp4";
+const subFile = { id: "f1", lang: "tr", name: "Türkçe", source: "file", url: "https://cdn.example/s3/film.tr.vtt", format: "vtt", isDefault: false };
+const subNoLang = { id: "f2", lang: null, name: "", source: "track", url: "https://cdn.example/s3/cc.vtt", format: "vtt", isDefault: false };
+function addMp4(app) {
+  app.store["videos:1"].push({ url: mp4, type: "mp4", pageUrl, title: "Film", meta: { status: "done", subtitles: [subFile, subNoLang] } });
+}
+
+test("ad: video 'Bölüm 3 (1).mp4' kaydedilince bekleyen altyazı 'Bölüm 3 (1).tr.srt', overwrite", async () => {
+  const app = await setup({ job: runningJob({ filename: "Bölüm 3.mp4" }),
+    rename: () => "/Users/k/Downloads/Diziler/Bölüm 3 (1).mp4" });
+  await app.askSubtitle(subTr, { filename: "Bölüm 3.tr.srt" });
+  await app.save(900000);
+  await app.drain();
+  assert.equal(app.downloads[0].filename, "Bölüm 3.mp4");
+  assert.equal(app.downloads[0].conflictAction, undefined, "video uniquify (varsayılan) kalmalı");
+  assert.equal(app.downloads[1].filename, "Bölüm 3 (1).tr.srt");
+  assert.equal(app.downloads[1].conflictAction, "overwrite");
+  assert.equal(app.store.hls.savedPath, "/Users/k/Downloads/Diziler/Bölüm 3 (1).mp4");
+  assert.deepEqual(Object.keys(app.store["saved:1"]).sort(), [master, variant].sort());
+  // Video bittikten sonra aynı karttan ⬇ ile istenen altyazı da aynı adı alır.
+  await app.askSubtitle(subEn, { filename: "Bölüm 3.en.srt" });
+  await app.drain();
+  assert.equal(app.downloads.at(-1).filename, "Bölüm 3 (1).en.srt");
+});
+
+test("ad: filename deltası gecikmeli gelse de (onChanged) doğru ad", async () => {
+  const app = await setup({ job: runningJob(), lateName: 300, rename: () => "/Users/k/Downloads/Belgesel (2).mp4" });
+  await app.askSubtitle(subTr);
+  await app.save(900000);
+  await app.drain();
+  for (let i = 0; i < 50 && app.downloads.length < 2; i++) { await new Promise(r => setTimeout(r, 20)); await app.drain(); }
+  assert.equal(app.downloads[1].filename, "Belgesel (2).tr.srt");
+  assert.equal(app.offscreenCalls[0].basePts, 900000);
+});
+
+test("ad: popup'tan doğrudan indirilen mp4'ün sonra ⬇ ile altyazısı aynı temel ad", async () => {
+  const app = await setup({ history: [
+    { url: mp4, filename: "/Users/k/Downloads/eski.mp4", state: "interrupted" },
+    { url: mp4, filename: "/Users/k/Downloads/Film (3).mp4" },
+    { url: mp4, filename: "/Users/k/Downloads/silinmis.mp4", exists: false }
+  ] });
+  addMp4(app);
+  await app.askSubtitle(subFile, { filename: "Film.tr.srt", videos: [mp4] });
+  await app.drain();
+  assert.deepEqual(app.downloads.map(d => [d.filename, d.conflictAction]), [["Film (3).tr.srt", "overwrite"]]);
+});
+
+test("ad: video hiç inmediyse popup'ın adı; dil yoksa '<ad>.srt'", async () => {
+  const app = await setup();
+  addMp4(app);
+  await app.askSubtitle(subFile, { filename: "Film.tr.srt", videos: [mp4] });
+  await app.askSubtitle(subNoLang, { filename: "Film.srt", videos: [mp4] });
+  await app.askSubtitle(subNoLang, { filename: "Film.und.srt", videos: [mp4] }); // eski popup biçimi
+  await app.drain();
+  assert.deepEqual(app.downloads.map(d => d.filename), ["Film.tr.srt", "Film.srt", "Film.srt"]);
+  assert.ok(app.downloads.every(d => d.conflictAction === "overwrite"));
+});
+
+test("ad: dil yoksa kayıtlı videonun adıyla '<ad>.srt'", async () => {
+  const app = await setup({ history: [{ url: mp4, filename: "C:\\Users\\k\\Downloads\\Film.v2 (1).mp4" }] });
+  addMp4(app);
+  await app.askSubtitle(subNoLang, { filename: "Film.srt", videos: [mp4] });
+  await app.drain();
+  assert.equal(app.downloads[0].filename, "Film.v2 (1).srt");
 });

@@ -270,7 +270,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 async function clearTab(id) {
   forgetQueued(tabKey(id));
-  await session.remove([tabKey(id), "parts:" + id, "subs:" + id]);
+  await session.remove([tabKey(id), "parts:" + id, "subs:" + id, "saved:" + id]);
   await badge(id, 0).catch(() => {}); // Kapanan sekmenin rozeti zaten yoktur.
 }
 
@@ -324,6 +324,89 @@ async function prepareHosts(job, hosts, id = ruleId) {
   });
   if (id === ruleId) await putJob({ ...job, hosts: domains });
   else job.hosts = domains;
+}
+
+// ─── Kayıt yolu (altyazı adını videonun gerçek dosya adıyla eşlemek için) ───
+const SAVED_PATH_TIMEOUT = 10000;
+const pathWaiters = new Map(); // downloadId → filename geldiğinde çağrılacaklar
+chrome.downloads.onChanged.addListener(delta => {
+  const name = delta.filename?.current;
+  if (name && pathWaiters.has(delta.id)) pathWaiters.get(delta.id).forEach(fn => fn(name));
+});
+
+// Chrome'un indirme için belirlediği tam yolu döndürür; zaman aşımında null.
+// Ad hemen belli olabilir (search) ya da sonradan onChanged ile gelir.
+async function waitForSavedPath(downloadId, timeout = SAVED_PATH_TIMEOUT) {
+  if (downloadId == null || !chrome.downloads.search) return null;
+  return new Promise(resolve => {
+    let done = false, timer, poll;
+    const finish = value => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer); clearTimeout(poll);
+      const list = (pathWaiters.get(downloadId) || []).filter(fn => fn !== finish);
+      list.length ? pathWaiters.set(downloadId, list) : pathWaiters.delete(downloadId);
+      resolve(value || null);
+    };
+    pathWaiters.set(downloadId, [...(pathWaiters.get(downloadId) || []), finish]);
+    timer = setTimeout(() => finish(null), timeout);
+    const check = async () => {
+      const [item] = await chrome.downloads.search({ id: downloadId }).catch(() => []);
+      if (item?.filename) return finish(item.filename);
+      if (!done) poll = setTimeout(check, 250);
+    };
+    check();
+  });
+}
+
+// saved:<tabId> = { videoUrl|masterUrl|varyantUrl: tam yol }
+async function rememberSavedPath(job, savedPath) {
+  const savedKey = "saved:" + job.tabId, key = tabKey(job.tabId);
+  const stored = await session.get([savedKey, key]);
+  const map = stored[savedKey] || {};
+  const item = (stored[key] || []).find(v => v.url === job.url || v.meta?.variants?.some(o => o.url === job.url));
+  for (const url of [job.url, item?.url, ...(item?.meta?.variants || []).map(o => o.url)]) if (url) map[url] = savedPath;
+  await session.set({ [savedKey]: map });
+}
+
+// Altyazının sahibi olan videonun bilinen kayıt yolu: önce bu işin yolu, sonra
+// saved:<tabId> haritası, en son popup'ın doğrudan indirdiği mp4/webm'ler (geçmiş).
+async function savedPathFor(message, owner, videoJob, sameVideo) {
+  if (sameVideo && videoJob?.savedPath) return videoJob.savedPath;
+  const urls = [...new Set([owner.url, ...(owner.meta?.variants || []).map(v => v.url),
+    ...(Array.isArray(message.videos) ? message.videos : [])].filter(u => typeof u === "string" && /^https?:\/\//i.test(u)))];
+  const savedKey = "saved:" + message.tabId;
+  const map = (await session.get(savedKey))[savedKey] || {};
+  const hit = urls.find(u => map[u]);
+  if (hit) return map[hit];
+  // Popup videoyu az önce başlatmış olabilir: kayıt adı henüz boşsa onu bekle.
+  let best = null;
+  for (const url of urls) {
+    // En yeni kayıt silinmiş/kesilmiş olabilir: son birkaç kayıttan ilk geçerli olanı al.
+    const found = await chrome.downloads.search?.({ url, orderBy: ["-startTime"], limit: 10 }).catch(() => []) ?? [];
+    const item = found.find(d => d.state !== "interrupted" && d.exists !== false);
+    if (!item) continue;
+    if (!best || String(item.startTime) > String(best.startTime)) best = item;
+  }
+  if (!best) return null;
+  return best.filename || await waitForSavedPath(best.id);
+}
+
+// Altyazı dosya adı: "<video temel adı>.<lang>.<uzantı>", dil yoksa "<ad>.<uzantı>".
+// Temel ad videonun gerçek kayıt yolundan (klasörsüz, uzantısız); yoksa popup'ın adından.
+const LANG_TAG = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i;
+function subtitleFilename({ savedPath, requested, lang, extension }) {
+  const code = LANG_TAG.test(String(lang || "")) && !/^und$/i.test(lang) ? lang : null;
+  let base;
+  if (savedPath) {
+    base = String(savedPath).split(/[\\/]/).pop().replace(/\.[^.]*$/, "");
+  } else {
+    base = String(requested || "").split(/[\\/]/).pop().replace(/\.(srt|vtt|ass|ssa|ttml|dfxp|txt)$/i, "");
+    const tail = base.match(/\.([a-z]{2,3}(?:-[a-z0-9]{2,8})*)$/i);
+    if (tail && (/^und$/i.test(tail[1]) || (code && tail[1].toLowerCase() === code.toLowerCase()))) base = base.slice(0, -tail[0].length);
+  }
+  base = base.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[.\s]+|[.\s]+$/g, "") || "subtitle";
+  return base + (code ? "." + code : "") + "." + (extension || "srt");
 }
 
 // Video sonrasında kuyruğa alınan altyazı: hata olursa kullanıcı popup'taki
@@ -414,8 +497,13 @@ async function handleHls(message) {
       const fallback = message.mime === "video/mp2t";
       const filename = job.filename.replace(/\.(ts|mp4)$/i, "") + (fallback ? ".ts" : ".mp4");
       const downloadId = await chrome.downloads.download({ url: message.blob, filename });
-      const { pendingSubtitles = [], ...rest } = job;
-      await putJob({ ...rest, downloadId, filename, fallback, basePts:fallback ? 0 : message.basePts ?? 0, singleTrack: message.singleTrack ?? null, recovering: false });
+      // Chrome çakışmada " (1)" ekleyebilir ya da kullanıcı başka ad seçebilir: altyazı
+      // adı bu gerçek yoldan türetilir. Kuyruğun içinde bekliyoruz ki bu arada gelen
+      // altyazı istekleri de yolu hazır bulsun (en fazla SAVED_PATH_TIMEOUT).
+      const savedPath = await waitForSavedPath(downloadId);
+      const { pendingSubtitles = [], ...rest } = (await getJob()) || job;
+      await putJob({ ...rest, downloadId, filename, fallback, basePts:fallback ? 0 : message.basePts ?? 0, savedPath, singleTrack: message.singleTrack ?? null, recovering: false });
+      if (savedPath) await rememberSavedPath(job, savedPath);
       // Video sürerken istenen altyazılar artık doğru başlangıç zamanıyla (basePts) inebilir.
       // Bu kuyruğun içindeyiz; altyazıları sıranın sonuna ekle ki bu iş önce bitsin.
       for (const pending of pendingSubtitles) queueSubtitle(pending);
@@ -657,9 +745,11 @@ async function downloadSubtitle(message) {
     const basePts = sameVideo ? videoJob.basePts ?? 0 : 0;
     const result = await chrome.runtime.sendMessage({target:"subtitleOffscreen",subtitle:sub,basePts});
     if (!result?.ok) throw Error(userMessage(result?.error || "İndirme durduruldu."));
-    const filename = String(message.filename || "subtitle.srt").replace(/[\\/:*?"<>|\x00-\x1f]/g,"_")
-      .replace(/^\.+/,"").replace(/\.srt$/i,"") + "." + result.extension;
-    await chrome.downloads.download({url:result.url,filename});
+    // Ad videonun gerçek dosya adıyla eşleşsin (VLC/IINA otomatik yükler); aynı adlı
+    // eski dosya bu videonun altyazısıdır, " (1)" eklenmesin diye üzerine yazılır.
+    const savedPath = await savedPathFor(message, owner, videoJob, sameVideo);
+    const filename = subtitleFilename({ savedPath, requested: message.filename, lang: sub.lang, extension: result.extension });
+    await chrome.downloads.download({url:result.url,filename,conflictAction:"overwrite"});
   } finally {
     subtitleJob = null;
     try { await dnr.updateSessionRules({removeRuleIds:[401]}); }
